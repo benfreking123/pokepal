@@ -151,7 +151,7 @@ module PokePalBridge
     party = Game.party(battle).map do |pk|
       { 'species' => pk.species.to_s, 'form' => pk.form.to_i, 'nickname' => pk.name.to_s, 'level' => pk.level.to_i,
         'hpPercent' => Game.hp_percent(pk.hp, pk.totalhp), 'fainted' => pk.hp.to_i <= 0, 'active' => active.any? { |a| a.equal?(pk) },
-        'moves' => Game.move_ids(pk), 'speed' => Game.speed(pk) }
+        'moves' => Game.move_ids(pk), 'speed' => Game.speed(pk) }.tap { |h| h['egg'] = true if pk.respond_to?(:isEgg?) && pk.isEgg? }
     end
     { 'schema' => SCHEMA, 'bridgeVersion' => VERSION, 'updatedAt' => Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ'),
       'battleId' => battle.instance_variable_get(:@pokepal_id) || '', 'state' => state, 'isDouble' => Game.double?(battle),

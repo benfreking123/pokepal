@@ -151,6 +151,16 @@ check('foe', [{ 'slot' => 0, 'name' => 'Gengar', 'species' => 'GENGAR', 'form' =
                 'types' => %w[GHOST POISON], 'hpPercent' => 40, 'fainted' => false }], state['foes'])
 check('foe has no extra keys (no moves, abilities, items)', %w[slot name species form formName level types hpPercent fainted], state['foes'][0].keys)
 check('party', [['RIOLU', true], ['LUCARIO', false]], state['party'].map { |p| [p['species'], p['active']] })
+# Doubles: both player-side battlers are flagged active; an egg is flagged, ordinary members carry no egg key.
+dbl = fake_battle(battlers: [battler(0, :RIOLU), gengar, battler(2, :SCIZOR), battler(3, :GENGAR, types: [:GHOST, :POISON])], double: true)
+egg = Mon.new(:TOGEPI, 0, 'Egg', 1, 10, 10, :NORMAL, nil)
+egg.define_singleton_method(:isEgg?) { true }
+bench = Mon.new(:UMBREON, 0, 'Umbreon', 50, 100, 100, :DARK, nil)
+dbl.define_singleton_method(:party1) { [dbl.battlers[0].pokemon, dbl.battlers[2].pokemon, bench, egg] }
+dstate = PokePalBridge.build_state(dbl, 'active')
+check('doubles: both of our battlers are active', [true, true, false, false], dstate['party'].map { |p| p['active'] })
+check('doubles: eggs are flagged and nothing else is', [nil, nil, nil, true], dstate['party'].map { |p| p['egg'] })
+
 check('field', { 'id' => 'INDOOR', 'name' => 'INDOOR' }, state['field'])
 
 check('wild has no trainer', nil, PokePalBridge.build_state(fake_battle(battlers: [battler(0, :RIOLU), gengar]), 'active')['trainer'])
