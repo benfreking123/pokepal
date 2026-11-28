@@ -71,7 +71,7 @@ export interface LiveFoeState { slot: number; name: string; species: string; for
 export interface LivePartyMon {
   species: string; form: number; nickname: string; level: number; hpPercent: number; fainted: boolean; active: boolean;
   /** Move ids (like AIRSLASH) and the Speed stat, when the bridge sends them (older bridge files don't). */
-  moves?: string[]; speed?: number;
+  moves?: string[]; speed?: number; egg?: boolean;
 }
 /** The foe a trainer has just announced it will send in next ("X is about to send in Y"), before it is on the field. */
 export interface LiveIncoming { slot: number; species: string; form: number; level: number; types: string[] }

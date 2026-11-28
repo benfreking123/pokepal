@@ -63,6 +63,13 @@ it("picks up to three healthy bench Pokémon, never the active or fainted one, a
   expect(Object.keys(o.picks![0]).sort()).toEqual(["def", "hp", "name", "off"]);
 });
 
+it("doubles: neither active Pokémon, no fainted one and no egg is ever a switch candidate", () => {
+  const party = [pm("BUG", "Bugsington", { active: true }), pm("DARK", "Trevor", { active: true }), pm("UMBREON", "Umbreon"), pm("SNORLAX", "Snorlax", { egg: true }), pm("SCIZOR", "Scizor", { fainted: true })];
+  const o = buildOverlay(live({ isDouble: true, party }), data, DEFAULT_SPOILERS, none)!;
+  expect(o.picks!.map((p) => p.name)).toEqual(["Umbreon"]);
+  expect(o.picks!.some((p) => p.stay)).toBe(false);
+});
+
 it("leaves picks out when nobody can switch in, and shows no overlay for ended battles", () => {
   expect(buildOverlay(live({ party: [pm("LUCARIO", "Rio", { active: true })] }), data, DEFAULT_SPOILERS, none)!.picks).toBeUndefined();
   expect(buildOverlay(live({ state: "ended" }), data, DEFAULT_SPOILERS, none)).toBeNull();

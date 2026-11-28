@@ -82,7 +82,7 @@ export function buildOverlay(live: LiveBattle, data: GameData, settings: Spoiler
   });
   const candidates = (bench: boolean): SwitchCandidate[] => live.party
     .map((p, i) => ({ p, mon: toRec(p, i) }))
-    .filter((x) => !x.p.fainted && !(bench && x.p.active))
+    .filter((x) => !x.p.fainted && !x.p.egg && !(bench && x.p.active))
     .map((x) => ({
       mon: x.mon, hpPercent: x.p.hpPercent, active: x.p.active, speed: x.p.speed || null,
       ...(x.p.moves ? { moves: x.p.moves.map(moveOf).filter((m): m is PrepMove => m !== null) } : {}),
