@@ -73,7 +73,7 @@ Uninstall by deleting the file. It works with the SWM TypeBattleIcons mod: it on
 - Off in online battles (same `isOnline?` check as the bridge). Safari battles use another scene class, so it never runs there.
 - Off if `ENABLED = false` in the file, or an empty `disabled` file exists in `<save dir>\PokePal\` (this also switches the bridge off).
 - Every hook runs inside `PokePalOverlay.safely`: on the first error it writes `overlay_error.log` in the PokePal folder, disposes its sprites and stays off until the game restarts. Sprites and bitmaps are disposed in `pbEndBattle`.
-- Position is the top right; change `PANEL_TOP`, `PANEL_MARGIN` and `PANEL_WIDTH` at the top of the file if it covers something.
+- It is a slim runner along the top edge (see below); nothing to position by hand.
 
 ### Hooks (Reborn 19.5.0, verified on Ben's install)
 
@@ -107,10 +107,13 @@ In the fight menu each damaging move of your active Pokémon gets a small pill a
 - The overlay mod runs from `pbGraphicsUpdate` as well as `pbFrameUpdate`: message waits and animations only call the former, which is why the panel used to freeze during a turn. Each frame only counts and checks F6; every 6 frames it looks at the file's modification time, and it reads, parses and redraws only when something changed.
 - Debug timing: set `DEBUG = true` at the top of either mod file to append timing lines to `bridge_timing.log` / `overlay_timing.log` in the PokePal folder; start PokePal with `POKEPAL_DEBUG=1` for server timing in its log.
 
-## The panel (v2)
+## The runner (v3)
 
-- Opaque, framed like the game's windows, drawn in the game's small battle font (`pbSetSmallFont`), 240 px wide at 512x384. Header `vs <foe>` with type pills, weaknesses as `x4`/`x2` rows of type pills, then one line per pick: name with an HP bar under it, a defence pill (`res`/`imm`/`weak` plus the type), and its best actual move against the foe (`Air Slash 2x`).
-- Picks use your own Pokémon's real moves and Speed (the bridge now sends move ids and the Speed stat). Ranking: how well it takes the foe's STAB hits, how hard its best move hits (STAB, power, field boosts), remaining HP, a little for outspeeding. If picks would show identical reasons, `faster`/`slower` replaces the defence pill.
-- Placement is read from the scene at run time: it sits top right, drops rows rather than touch a visible `battlebox0..3` sprite or the message box, and moves to the top left if the right is blocked.
-- `mod/mockup/` renders the panel on a screenshot with the mod's own layout code: `npx tsx mod/mockup/scenarios.ts /tmp/s && python3 mod/mockup/render.py /tmp/s screenshot.png out.png`.
+- A slim opaque strip across the very top of the battle screen (`RUN_MARGIN`/`RUN_Y`), framed like the game's windows, game small font. One 18 px line when it fits, two lines (32 px) only when the content needs them and there is room.
+- Content, in the order it is kept: `vs <foe>` + type icons, weaknesses (`x4`, `x2` icons), then the single best pick: `Switch to` / `Bring in` / `Stay in` + name, a defence pill (`res`/`imm`/`weak` + type icon, or `faster`/`slower` on ties) and its best real move with the multiplier (`Air Slash 2x`). Too long: the move name is shortened, extra weaknesses become `+n`, then the move, then the defence pill drop out. The multiplier is kept as long as the move is.
+- Doubles: a `vs` head per foe (types only on one line; with two lines, each foe's weaknesses too), then the pick for both.
+- Free height is measured at run time: the top of the highest visible data box (`battlebox0..3`) or battler sprite (`pokemon0..3`, `y - oy`) minus a 2 px gap. Less than one line free means the runner is hidden; it never covers a data box or a battler.
+- "Choose a Pokémon" (`PokeBattle_Scene#pbSwitch`) is not the battle field and no battle frame hook runs while it is open. The runner stays only if it fits above the first party slot (`PokemonScreen_Scene` sprites `pokemon0..5`), else it is hidden until the screen closes. Bag, forget-move and move-choice screens, and the summary, hide it.
+- Picks use your own Pokémon's real moves and Speed (the bridge sends move ids and the Speed stat). Ranking: how well it takes the foe's STAB hits, how hard its best move hits, remaining HP, a little for outspeeding.
+- `mod/mockup/` renders the runner on a screenshot with the mod's own layout code: `npx tsx mod/mockup/scenarios.ts /tmp/s && python3 mod/mockup/render.py /tmp/s screenshot.png out.png` (`FREE=31` sets the free pixels, `SCENARIO=<file>.json` the overlay).
 - Type pills use the SWM `patch/Mods/SWM - TypeBattleIcons.png` sheet when present (cell index read from the game's `PBTypes` constants), else `Graphics/Icons/type<TYPE>.png` scaled to 32x12, else drawn pills. Bitmaps are built once and kept. Mockup: set `TYPE_SHEET` to the sheet when running `render.py`.
