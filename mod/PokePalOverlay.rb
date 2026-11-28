@@ -15,9 +15,13 @@ module PokePalOverlay
   STALE_SECONDS = 5 unless const_defined?(:STALE_SECONDS, false)
   # The panel sits at the top right, or the top left when that is blocked, and shrinks (fewer rows) rather than cover
   # a Pokémon's data box or the message box. Change these if it covers something else on your setup.
-  PANEL_WIDTH = 240 unless const_defined?(:PANEL_WIDTH, false)
-  PANEL_MARGIN = 4 unless const_defined?(:PANEL_MARGIN, false)
-  PANEL_TOP = 4 unless const_defined?(:PANEL_TOP, false)
+  RUN_MARGIN = 2 unless const_defined?(:RUN_MARGIN, false)
+  RUN_Y = 1 unless const_defined?(:RUN_Y, false)
+  RUN_GAP = 2 unless const_defined?(:RUN_GAP, false)
+  RUN_LINE = 14 unless const_defined?(:RUN_LINE, false)
+  RUN_BORDER = 2 unless const_defined?(:RUN_BORDER, false)
+  RUN_PAD = 5 unless const_defined?(:RUN_PAD, false)
+  RUN_CHIP_H = 12 unless const_defined?(:RUN_CHIP_H, false)
   # Fight menu move markers (x2, x4, 1/2, 1/4, x0). Set to false to keep only the battle panel.
   MOVE_MARKS = true unless const_defined?(:MOVE_MARKS, false)
   # Survives F12 soft resets, which re-run every script in the same Ruby VM.
@@ -234,6 +238,8 @@ module PokePalOverlay
   @m_z = nil
   @m_idx = nil
   @blocked = 0
+  @sub = nil
+  @fits = false
   @online_scene = nil
   @ended_scene = nil
   @has_data = false
@@ -292,6 +298,8 @@ module PokePalOverlay
     @checked_scene = nil
     @m_bid = @m_version = nil
     @has_data = false
+    @fits = false
+    @sub = nil
   end
 
   def self.switched_off?
@@ -313,13 +321,7 @@ module PokePalOverlay
   end
 
   # ---- Panel: layout as a list of drawing operations (pure, so tests and mockups can run it without the game) ----
-  PAD = 6 unless const_defined?(:PAD, false)
-  ROW_H = 18 unless const_defined?(:ROW_H, false)
   CHIP_H = 14 unless const_defined?(:CHIP_H, false)
-  NAME_W = 64 unless const_defined?(:NAME_W, false)
-  DEF_W = 66 unless const_defined?(:DEF_W, false)
-  OFF_W = 88 unless const_defined?(:OFF_W, false)
-  MESSAGE_BOX_H = 96 unless const_defined?(:MESSAGE_BOX_H, false)
 
   COLORS = {
     white: [248, 248, 248], gold: [255, 214, 102], grey: [168, 172, 190], shadow: [24, 26, 40],
@@ -434,188 +436,210 @@ module PokePalOverlay
   end
 
   # A type pill: the game's icon when there is one, else a drawn pill. Returns its width.
-  def self.type_chip(ops, tw, x, y, t, border = nil, width = nil)
+  def self.type_chip(ops, tw, x, y, t, border = nil, width = nil, h = CHIP_H)
     if icon_available?(t)
-      ops << [:rect, x - 1, y, ICON_W + 2, CHIP_H, border] if border
-      ops << [:icon, x, y + (CHIP_H - ICON_H) / 2, t.to_s.upcase]
+      ops << [:rect, x - 1, y, ICON_W + 2, h, border] if border
+      ops << [:icon, x, y + (h - ICON_H) / 2, t.to_s.upcase]
       ICON_W
     else
-      chip(ops, tw, x, y, type_abbr(t), type_color(t), width, border)
+      chip(ops, tw, x, y, type_abbr(t), type_color(t), width, border, h)
     end
   end
 
-  def self.chip(ops, tw, x, y, label, rgb, width = nil, border = nil)
+  def self.chip(ops, tw, x, y, label, rgb, width = nil, border = nil, h = CHIP_H)
     w = width || [tw.call(label) + 4, 22].max
-    ops << [:rect, x, y, w, CHIP_H, border || COLORS[:frame_out]]
-    ops << [:rect, x + 1, y + 1, w - 2, CHIP_H - 2, rgb]
-    ops << [:text, x, y, w, CHIP_H, label, 1, :white]
+    ops << [:rect, x, y, w, h, border || COLORS[:frame_out]]
+    ops << [:rect, x + 1, y + 1, w - 2, h - 2, rgb]
+    ops << [:text, x, y + (h - CHIP_H) / 2, w, CHIP_H, label, 1, :white]
     w
   end
 
-  def self.foe_rows(ops, tw, f, y, iw, incoming)
-    ops << [:text, PAD, y, iw, ROW_H, "vs #{f['name']}", 0, :white]
-    x = PAD + tw.call("vs #{f['name']}") + 6
-    Array(f['types']).each do |t|
-      x += type_chip(ops, tw, x, y + (ROW_H - CHIP_H) / 2, t) + 2
-    end
-    y += ROW_H
-    groups = [['x4', Array(f['weak4']), COLORS[:gold]], ['x2', Array(f['weak2']), nil]].reject { |g| g[1].empty? }
-    if groups.empty?
-      ops << [:text, PAD, y, iw, CHIP_H, 'no weaknesses', 0, :grey]
-      return y + CHIP_H + 3
-    end
-    groups.each do |label, types, border|
-      ops << [:text, PAD, y, 18, CHIP_H, label, 0, border ? :gold : :white]
-      x = PAD + 20
-      types.each do |t|
-        cw = type_chip_w(tw, t)
-        if x + cw > PAD + iw
-          y += CHIP_H + 3
-          x = PAD + 20
-        end
-        x += type_chip(ops, tw, x, y, t, border) + 2
-      end
-      y += CHIP_H + 3
-    end
-    y
-  end
-
-  def self.def_chip(ops, tw, x, y, pick)
-    if pick['note']
-      return chip(ops, tw, x, y, pick['note'], pick['note'] == 'faster' ? COLORS[:good] : COLORS[:poor], DEF_W)
-    end
+  # ---- Runner: one slim strip along the top edge, in the free band above the foe's data box. Segments, by
+  # priority: "vs <foe>" + its types, its weaknesses, then the best pick (who to send, how it defends, its best
+  # move). It is dropped piece by piece to fit one line, or spread over two when there is room. ----
+  def self.def_word(pick)
     df = pick['def']
-    return chip(ops, tw, x, y, pick['tag'].to_s, COLORS[:even], DEF_W) unless df.is_a?(Hash)
-    word, rgb =
-      case df['k']
-      when 'weak' then ['weak', COLORS[:bad]]
-      when 'immune' then ['imm', COLORS[:blue]]
-      when 'resist' then ['res', COLORS[:good]]
-      else ['even', COLORS[:even]]
-      end
-    return chip(ops, tw, x, y, word, rgb, DEF_W) unless df['t']
-    ww = chip(ops, tw, x, y, word, rgb)
-    type_chip(ops, tw, x + ww + 1, y, df['t'], nil, DEF_W - ww - 1)
-    DEF_W
+    return nil unless df.is_a?(Hash)
+    case df['k']
+    when 'weak' then ['weak', COLORS[:bad]]
+    when 'immune' then ['imm', COLORS[:blue]]
+    when 'resist' then ['res', COLORS[:good]]
+    else ['even', COLORS[:even]]
+    end
   end
 
-  def self.off_chip(ops, tw, x, y, pick)
+  def self.run_def(ops, tw, x, y, pick)
+    h = RUN_CHIP_H
+    if pick['note']
+      return chip(ops, tw, x, y, pick['note'], pick['note'] == 'faster' ? COLORS[:good] : COLORS[:poor], nil, nil, h)
+    end
+    word, rgb = def_word(pick)
+    return 0 unless word
+    ww = chip(ops, tw, x, y, word, rgb, nil, nil, h)
+    df = pick['def']
+    return ww unless df['t']
+    ww + 1 + type_chip(ops, tw, x + ww + 1, y, df['t'], nil, nil, h)
+  end
+
+  def self.run_off(ops, tw, x, y, pick, max_w)
     o = pick['off']
-    return unless o.is_a?(Hash)
+    return 0 unless o.is_a?(Hash) && max_w > 24
     mult = mult_label(o['x'])
     name = o['m'] ? o['m'].to_s : type_abbr(o['t'])
-    label = "#{fit(tw, name, OFF_W - 6 - tw.call(" #{mult}"))} #{mult}"
-    chip(ops, tw, x, y, label, mult_color(o['x']), OFF_W)
+    label = "#{fit(tw, name, max_w - 6 - tw.call(" #{mult}"))} #{mult}"
+    chip(ops, tw, x, y, label, mult_color(o['x']), nil, nil, RUN_CHIP_H)
   end
 
-  def self.pick_row(ops, tw, p, y, i, iw)
-    ops << [:rect, PAD, y, iw, ROW_H - 1, COLORS[i.even? ? :stripe_a : :stripe_b]]
-    if p['stay']
-      ops << [:rect, PAD, y, iw, 1, COLORS[:gold]] << [:rect, PAD, y + ROW_H - 2, iw, 1, COLORS[:gold]]
-      ops << [:rect, PAD, y, 1, ROW_H - 1, COLORS[:gold]] << [:rect, PAD + iw - 1, y, 1, ROW_H - 1, COLORS[:gold]]
-    end
-    x = PAD + 3
-    ops << [:text, x, y, NAME_W, ROW_H - 3, fit(tw, p['name'], NAME_W), 0, p['stay'] ? :gold : :white]
-    hp = p['hp'].to_f.clamp(0, 100)
-    ops << [:rect, x, y + ROW_H - 4, NAME_W, 2, COLORS[:hp_back]]
-    fill = hp > 0 ? [(hp * NAME_W / 100.0).round, 1].max : 0
-    ops << [:rect, x, y + ROW_H - 4, fill, 2, COLORS[hp > 50 ? :hp_good : hp > 20 ? :hp_mid : :hp_low]] if fill > 0
-    x += NAME_W + 4
-    cy = y + (ROW_H - 1 - CHIP_H) / 2
-    def_chip(ops, tw, x, cy, p)
-    off_chip(ops, tw, x + DEF_W + 3, cy, p)
+  # "vs Name" and its type icons, starting at x on the line whose top is y. Returns the new x.
+  def self.run_head(ops, tw, f, x, y, name_w)
+    name = fit(tw, "vs #{f['name']}", name_w)
+    ops << [:text, x, y, name_w, RUN_LINE, name, 0, :white]
+    x += tw.call(name) + 4
+    cy = y + (RUN_LINE - RUN_CHIP_H) / 2
+    Array(f['types']).each { |t| x += type_chip(ops, tw, x, cy, t, nil, nil, RUN_CHIP_H) + 2 }
+    x
   end
 
-  # `level` drops optional rows, from none (0) to the minimum (4), so the panel can fit in the space it is given.
-  def self.compose(d, tw, level)
-    iw = PANEL_WIDTH - PAD * 2
-    body = []
-    y = PAD
-    field = d['field'].is_a?(Hash) ? d['field']['name'].to_s : ''
-    if level < 1 && !field.empty? && field != 'No field'
-      body << [:text, PAD, y, iw, ROW_H - 2, field, 0, :gold]
-      y += ROW_H - 2
-    end
-    Array(d['foes']).first(level >= 3 ? 1 : 2).each { |f| y = foe_rows(body, tw, f, y, iw, d['incoming']) }
-    picks = Array(d['picks']).first(level >= 3 ? 1 : (level >= 2 ? 2 : 3))
-    unless picks.empty?
-      body << [:rect, PAD, y, iw, 1, COLORS[:divider]]
-      y += 3
-      label = d['incoming'] ? (picks[0]['stay'] ? 'Stay in' : 'Bring in') : 'Switch to'
-      body << [:text, PAD, y, iw, ROW_H - 3, label, 0, :grey]
-      y += ROW_H - 3
-      picks.each_with_index do |p, i|
-        pick_row(body, tw, p, y, i, iw)
-        y += ROW_H
+  # x4 then x2 icons; `limit` caps how many show, with "+n" for the rest.
+  def self.run_weak(ops, tw, f, x, y, limit)
+    cy = y + (RUN_LINE - RUN_CHIP_H) / 2
+    shown = 0
+    total = Array(f['weak4']).length + Array(f['weak2']).length
+    [['x4', Array(f['weak4']), :gold], ['x2', Array(f['weak2']), :white]].each do |label, types, color|
+      next if types.empty? || shown >= limit
+      ops << [:text, x, y, 18, RUN_LINE, label, 0, color]
+      x += tw.call(label) + 2
+      types.each do |t|
+        break if shown >= limit
+        x += type_chip(ops, tw, x, cy, t, color == :gold ? COLORS[:gold] : nil, nil, RUN_CHIP_H) + 2
+        shown += 1
       end
+      x += 3
     end
-    h = y + PAD
-    w = PANEL_WIDTH
+    if total > shown
+      more = "+#{total - shown}"
+      ops << [:text, x, y, 24, RUN_LINE, more, 0, :grey]
+      x += tw.call(more) + 3
+    end
+    x
+  end
+
+  def self.run_pick(ops, tw, d, p, x, y, opts)
+    label = d['incoming'] ? (p['stay'] ? 'Stay in' : 'Bring in') : 'Switch to'
+    label = opts[:short] ? (d['incoming'] ? 'In' : 'To') : label
+    ops << [:text, x, y, 60, RUN_LINE, label, 0, :grey]
+    x += tw.call(label) + 3
+    name = fit(tw, p['name'], opts[:name_w])
+    ops << [:text, x, y, opts[:name_w], RUN_LINE, name, 0, p['stay'] ? :gold : :white]
+    x += tw.call(name) + 4
+    cy = y + (RUN_LINE - RUN_CHIP_H) / 2
+    x += run_def(ops, tw, x, cy, p) + 3 if opts[:def]
+    x += run_off(ops, tw, x, cy, p, opts[:move_w]) + 2 if opts[:move_w] > 0
+    x
+  end
+
+  def self.run_divider(ops, x, y)
+    ops << [:rect, x, y + 2, 1, RUN_LINE - 4, COLORS[:divider]]
+    x + 6
+  end
+
+  # One attempt: returns [ops, right_edge] for `lines` lines (1 or 2) using the given options. Line one holds the
+  # foes (their weaknesses too when there is one foe or a second line); the pick goes on the same line or the next.
+  def self.run_attempt(d, tw, lines, opts)
+    foes = Array(d['foes']).first(2)
+    pick = Array(d['picks']).first
+    ops = []
+    x = RUN_PAD
+    top = RUN_BORDER
+    weak = foes.length > 1 ? [opts[:weak], 3].min : opts[:weak]
+    foes.each do |f|
+      x = run_head(ops, tw, f, x, top, opts[:foe_w])
+      x = run_weak(ops, tw, f, x, top, weak) if foes.length == 1 || lines > 1
+      x = run_divider(ops, x, top) if foes.length > 1 || (pick && lines == 1)
+    end
+    right = x
+    if pick
+      px, py = lines > 1 ? [RUN_PAD, top + RUN_LINE] : [x, top]
+      right = [right, run_pick(ops, tw, d, pick, px, py, opts)].max
+    end
+    [ops, right]
+  end
+
+  RUN_TRIES = [
+    { foe_w: 150, weak: 9, name_w: 70, move_w: 96, def: true },
+    { foe_w: 120, weak: 9, name_w: 64, move_w: 70, def: true },
+    { foe_w: 110, weak: 5, name_w: 56, move_w: 60, def: true },
+    { foe_w: 90, weak: 3, name_w: 52, move_w: 50, def: true },
+    { foe_w: 80, weak: 2, name_w: 48, move_w: 0, def: true },
+    { foe_w: 70, weak: 0, name_w: 44, move_w: 0, def: false, short: true }
+  ].freeze unless const_defined?(:RUN_TRIES, false)
+
+  # Builds the runner for a strip `max_h` tall and `width` wide. Prefers one line; two lines only when the full
+  # content does not fit on one and the free height allows them. Returns nil when not even one line fits.
+  def self.compose_runner(d, tw, width, max_h)
+    return nil if Array(d['foes']).empty? && Array(d['picks']).empty?
+    one = RUN_LINE + RUN_BORDER * 2
+    two = RUN_LINE * 2 + RUN_BORDER * 2
+    return nil if max_h < one
+    inner = width - RUN_PAD
+    plan = [[1, 0], [1, 1], [2, 0], [1, 2], [1, 3], [1, 4], [1, 5]]
+    plan.reject! { |lines, _| lines == 2 && max_h < two }
+    ops = nil
+    h = one
+    plan.each_with_index do |(lines, i), n|
+      ops, right = run_attempt(d, tw, lines, RUN_TRIES[i])
+      h = lines == 2 ? two : one
+      break if right <= inner || n == plan.length - 1
+    end
     frame = [
-      [:rect, 0, 0, w, h, COLORS[:frame_out]], [:rect, 1, 1, w - 2, h - 2, COLORS[:frame_mid]],
-      [:rect, 2, 2, w - 4, h - 4, COLORS[:frame_in]], [:rect, 3, 3, w - 6, h - 6, COLORS[:body]]
+      [:rect, 0, 0, width, h, COLORS[:frame_out]], [:rect, 1, 1, width - 2, h - 2, COLORS[:frame_mid]],
+      [:rect, 2, 2, width - 4, h - 4, COLORS[:body]]
     ]
-    [frame + body, h]
+    { w: width, h: h, ops: frame + ops }
   end
 
-  # Picks the richest content that fits `max_h` pixels.
-  def self.fit_panel(d, tw, max_h)
-    ops, h = nil
-    (0..4).each do |level|
-      ops, h = compose(d, tw, level)
-      return [ops, h, true] if h <= max_h
-    end
-    [ops, h, false]
-  end
-
-  # ---- Placement: stay clear of the Pokémon data boxes (Battle_Scene.rb: sprites "battlebox0".."battlebox3", set up
-  # from PBScene::PLAYERBOX_*/FOEBOX_* constants) and of the message box along the bottom. ----
+  # ---- Placement: the strip above the data boxes (Battle_Scene.rb: sprites "battlebox0".."battlebox3", set up from
+  # PBScene::PLAYERBOX_*/FOEBOX_* constants) and the battler sprites ("pokemon0".."pokemon3"). It spans the whole
+  # width, so the free height is the top of whichever of those sits highest. ----
   BOX_KEYS = %w[battlebox0 battlebox1 battlebox2 battlebox3].freeze unless const_defined?(:BOX_KEYS, false)
+  BATTLER_KEYS = %w[pokemon0 pokemon1 pokemon2 pokemon3].freeze unless const_defined?(:BATTLER_KEYS, false)
 
-  def self.obstacles(scene)
-    sp = scene.respond_to?(:sprites) ? scene.sprites : nil
-    out = []
-    return out unless sp
-    BOX_KEYS.each do |k|
-      b = sp[k]
-      next unless b && !b.disposed? && b.visible && b.bitmap && !b.bitmap.disposed?
-      out << [b.x.to_i, b.y.to_i, b.bitmap.width, b.bitmap.height]
-    end
-    out
+  # Top edge of a visible sprite, or nil.
+  def self.sprite_top(b, battler)
+    return nil unless b && !b.disposed? && b.visible && b.bitmap && !b.bitmap.disposed?
+    battler ? b.y.to_i - b.oy.to_i : b.y.to_i
   end
 
-  # A cheap number that changes when a data box appears, moves or goes away, so nothing is re-laid-out otherwise.
+  def self.free_height(scene)
+    sp = scene.respond_to?(:sprites) ? scene.sprites : nil
+    return Graphics.height unless sp
+    top = Graphics.height
+    BOX_KEYS.each { |k| t = sprite_top(sp[k], false); top = t if t && t < top }
+    BATTLER_KEYS.each { |k| t = sprite_top(sp[k], true); top = t if t && t < top }
+    top - RUN_GAP - RUN_Y
+  end
+
+  # A cheap number that changes when something under the strip appears, moves or goes away.
   def self.obstacle_sig(scene)
     sp = scene.respond_to?(:sprites) ? scene.sprites : nil
     return 0 unless sp
     sig = 1
     BOX_KEYS.each do |k|
-      b = sp[k]
-      next unless b && !b.disposed? && b.visible
-      sig = (sig * 31 + b.x.to_i * 7 + b.y.to_i) & 0xFFFFFF
+      t = sprite_top(sp[k], false)
+      sig = (sig * 31 + t) & 0xFFFFFF if t
+    end
+    BATTLER_KEYS.each do |k|
+      t = sprite_top(sp[k], true)
+      sig = (sig * 31 + t) & 0xFFFFFF if t
     end
     sig
   end
 
-  # [x, y, max_height] for each place the panel may go, best first.
-  def self.slots(obs)
-    floor = Graphics.height - MESSAGE_BOX_H - PANEL_MARGIN
-    [Graphics.width - PANEL_WIDTH - PANEL_MARGIN, PANEL_MARGIN].map do |x|
-      limit = floor
-      obs.each do |ox, oy, ow, oh|
-        next unless ox < x + PANEL_WIDTH && ox + ow > x && oy + oh > PANEL_TOP
-        limit = [limit, oy - PANEL_MARGIN].min
-      end
-      [x, PANEL_TOP, limit - PANEL_TOP]
-    end
+  def self.layout(d, tw, free)
+    run = compose_runner(d, tw, Graphics.width - RUN_MARGIN * 2, [free, RUN_LINE * 2 + RUN_BORDER * 2].min)
+    run && run.merge(x: RUN_MARGIN, y: RUN_Y)
   end
 
-  def self.layout(d, tw, obs)
-    options = slots(obs).map { |x, y, max_h| [x, y, fit_panel(d, tw, max_h), max_h] }
-    best = options.find { |o| o[2][2] } || options.max_by { |o| o[3] }
-    x, y, (ops, h) = best
-    { x: x, y: y, w: PANEL_WIDTH, h: h, ops: ops }
-  end
 
   # ---- Drawing ----
   def self.set_font(bmp)
@@ -655,10 +679,12 @@ module PokePalOverlay
     end
   end
 
-  def self.draw(d, scene)
+  # Draws the runner for `free` pixels of height; hides the sprite when nothing fits. Returns the layout or nil.
+  def self.draw(d, free)
     measurer
-    obs = obstacles(scene)
-    lay = layout(d, @tw, obs)
+    lay = layout(d, @tw, free)
+    @fits = !lay.nil?
+    return nil unless lay
     old = @sprite.bitmap
     bmp = Bitmap.new(lay[:w], lay[:h])
     set_font(bmp)
@@ -678,8 +704,8 @@ module PokePalOverlay
     @viewport = Viewport.new(0, 0, Graphics.width, Graphics.height)
     @viewport.z = 100_000
     @sprite = Sprite.new(@viewport)
-    @sprite.x = Graphics.width - PANEL_WIDTH - PANEL_MARGIN
-    @sprite.y = PANEL_TOP
+    @sprite.x = RUN_MARGIN
+    @sprite.y = RUN_Y
     @sprite.visible = false
     @moves_sprite = Sprite.new(@viewport)
     @moves_sprite.x = 0
@@ -694,7 +720,7 @@ module PokePalOverlay
     fc = Graphics.respond_to?(:frame_count) ? Graphics.frame_count : nil
     return if fc && fc == @last_frame
     @last_frame = fc
-    return if @ended_scene.equal?(scene) || @online_scene.equal?(scene)
+    return if @sub || @ended_scene.equal?(scene) || @online_scene.equal?(scene)
     unless @checked_scene.equal?(scene)
       @checked_scene = scene
       battle = Game.battle_of(scene)
@@ -727,7 +753,7 @@ module PokePalOverlay
         @data = d
         sig = obstacle_sig(scene)
         if @drawn_version != @data_version || @drawn_sig != sig
-          draw(d, scene)
+          draw(d, free_height(scene))
           @drawn_version = @data_version
           @drawn_sig = sig
         end
@@ -737,7 +763,7 @@ module PokePalOverlay
       end
     end
     return unless @sprite && !@sprite.disposed?
-    vis = @has_data && @shown && @blocked == 0 && !Game.fight_menu_open?(scene)
+    vis = @has_data && @fits && @shown && @blocked == 0 && !Game.fight_menu_open?(scene)
     @sprite.visible = vis if @sprite.visible != vis
     update_moves(scene, polled)
   end
@@ -889,6 +915,35 @@ module PokePalOverlay
 
   def self.unblock
     @blocked -= 1 if @blocked > 0
+    @sprite.visible = true if @sub && @fits && @blocked == 0 && @sprite && !@sprite.disposed?
+  end
+
+  # The "Choose a Pokémon" screen (PokeBattle_Scene#pbSwitch, Battle_Scene.rb:3392) is not the battle field and no
+  # battle frame hook runs while it is up. The runner stays only if it fits above the first party slot
+  # (PokemonScreen_Scene sprites "pokemon0".."pokemon5"); otherwise it is hidden until the screen closes.
+  def self.sub_enter
+    @sub = :party
+    @fits = false
+    @sprite.visible = false if @sprite && !@sprite.disposed?
+  end
+
+  def self.sub_measure(party_scene)
+    return unless @sub == :party && @data && @sprite && !@sprite.disposed?
+    sp = party_scene.instance_variable_get(:@sprites)
+    top = nil
+    sp.each do |k, b|
+      next unless k.to_s =~ /\Apokemon\d\z/ && b && !b.disposed? && b.visible
+      top = b.y.to_i if top.nil? || b.y.to_i < top
+    end if sp.respond_to?(:each)
+    return if top.nil?
+    draw(@data, top - RUN_GAP - RUN_Y)
+    @sprite.visible = @fits && @blocked == 0
+  end
+
+  def self.sub_leave
+    @sub = nil
+    @drawn_sig = nil
+    @sprite.visible = false if @sprite && !@sprite.disposed?
   end
 
   # Wraps klass#name by redefining it around the method that is current at load time, the way the bridge does,
@@ -925,6 +980,13 @@ module PokePalOverlay
     wrap(::PokeBattle_Scene, :pbGraphicsUpdate, after: ->(s) { frame(s) })
     wrap(::PokeBattle_Scene, :pbEndBattle, before: ->(s) { @ended_scene = s; dispose })
     wrap(::PokeBattle_Scene, :pbShowBattleStats, before: ->(_s) { block }, after: ->(_s) { unblock })
+    wrap(::PokeBattle_Scene, :pbSwitch, before: ->(_s) { sub_enter }, after: ->(_s) { sub_leave })
+    %i[pbItemMenu pbForgetMove pbChooseMove].each do |m|
+      wrap(::PokeBattle_Scene, m, before: ->(_s) { block }, after: ->(_s) { unblock })
+    end
+    return unless defined?(::PokemonScreen_Scene)
+    wrap(::PokemonScreen_Scene, :pbStartScene, after: ->(s) { sub_measure(s) })
+    wrap(::PokemonScreen_Scene, :pbSummary, before: ->(_s) { block }, after: ->(_s) { unblock })
   end
 end
 
