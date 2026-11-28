@@ -21,6 +21,7 @@ module PokePalOverlay
   RUN_LINE = 14 unless const_defined?(:RUN_LINE, false)
   RUN_BORDER = 2 unless const_defined?(:RUN_BORDER, false)
   RUN_PAD = 5 unless const_defined?(:RUN_PAD, false)
+  RUN_MIN_W = 150 unless const_defined?(:RUN_MIN_W, false)
   RUN_CHIP_H = 12 unless const_defined?(:RUN_CHIP_H, false)
   # Fight menu move markers (x2, x4, 1/2, 1/4, x0). Set to false to keep only the battle panel.
   MOVE_MARKS = true unless const_defined?(:MOVE_MARKS, false)
@@ -188,6 +189,22 @@ module PokePalOverlay
     # Foes still in the fight, by battler index. Battle_Scene.rb:2859 uses pbIsOpposing?(index).
     def self.foes(battle)
       battle.battlers.compact.select { |b| battle.pbIsOpposing?(b.index) && b.pokemon && b.hp.to_i > 0 }
+    end
+
+    # The same foes in the order their data boxes stand on screen, top first (Battle_Scene.rb sprites
+    # "battlebox<index>"). The battler index order is not the screen order in doubles.
+    def self.foes_on_screen(scene, battle)
+      sp = scene.respond_to?(:sprites) ? scene.sprites : {}
+      foes(battle).each_with_index.sort_by do |b, i|
+        box = sp["battlebox#{b.index}"]
+        [box && box.respond_to?(:y) ? box.y.to_i : 1_000, i]
+      end.map(&:first)
+    end
+
+    def self.foe_cue(b)
+      name = b.respond_to?(:name) ? b.name : (b.pokemon.respond_to?(:name) ? b.pokemon.name : '')
+      name = name.to_s
+      [name[0, 3], b.type1.to_s]
     end
 
     # Same rule as the bridge: an Illusion foe's real types must not leak.
@@ -604,40 +621,64 @@ module PokePalOverlay
   BOX_KEYS = %w[battlebox0 battlebox1 battlebox2 battlebox3].freeze unless const_defined?(:BOX_KEYS, false)
   BATTLER_KEYS = %w[pokemon0 pokemon1 pokemon2 pokemon3].freeze unless const_defined?(:BATTLER_KEYS, false)
 
-  # Top edge of a visible sprite, or nil.
-  def self.sprite_top(b, battler)
-    return nil unless b && !b.disposed? && b.visible && b.bitmap && !b.bitmap.disposed?
-    battler ? b.y.to_i - b.oy.to_i : b.y.to_i
+  BAR_KEYS = %w[partybarfoe partybarplayer].freeze unless const_defined?(:BAR_KEYS, false)
+
+  def self.live?(b)
+    b && !b.disposed? && b.visible && b.bitmap && !b.bitmap.disposed?
+  end
+
+  # Screen rectangles the runner must stay clear of: data boxes, battler sprites (origin at their feet) and the
+  # party-ball bars, as [x, y, w, h].
+  def self.rects(scene)
+    sp = scene.respond_to?(:sprites) ? scene.sprites : nil
+    out = []
+    return out unless sp
+    BOX_KEYS.each { |k| b = sp[k]; out << [b.x.to_i, b.y.to_i, b.bitmap.width, b.bitmap.height] if live?(b) }
+    BAR_KEYS.each { |k| b = sp[k]; out << [b.x.to_i, b.y.to_i, b.bitmap.width, b.bitmap.height] if live?(b) }
+    BATTLER_KEYS.each do |k|
+      b = sp[k]
+      out << [b.x.to_i - b.ox.to_i, b.y.to_i - b.oy.to_i, b.bitmap.width, b.bitmap.height] if live?(b)
+    end
+    out
   end
 
   def self.free_height(scene)
-    sp = scene.respond_to?(:sprites) ? scene.sprites : nil
-    return Graphics.height unless sp
-    top = Graphics.height
-    BOX_KEYS.each { |k| t = sprite_top(sp[k], false); top = t if t && t < top }
-    BATTLER_KEYS.each { |k| t = sprite_top(sp[k], true); top = t if t && t < top }
+    top = rects(scene).map { |r| r[1] }.min || Graphics.height
     top - RUN_GAP - RUN_Y
+  end
+
+  # Where the runner goes: [x, width, free height]. Normally the whole top edge. Where the data boxes start at the
+  # edge (doubles), the free band is to the right of them: there a compact, pick-only runner is used.
+  def self.zone(scene)
+    zone_for(rects(scene))
+  end
+
+  def self.zone_for(all)
+    full = Graphics.width - RUN_MARGIN * 2
+    free = (all.map { |r| r[1] }.min || Graphics.height) - RUN_GAP - RUN_Y
+    one = RUN_LINE + RUN_BORDER * 2
+    return [RUN_MARGIN, full, free] if free >= one
+    bottom = RUN_Y + one + RUN_GAP
+    band, rest = all.partition { |_x, y, _w, h| y < bottom && y + h > RUN_Y }
+    left = band.map { |x, _y, w, _h| x + w }.max.to_i + RUN_GAP
+    width = Graphics.width - RUN_MARGIN - left
+    return [left, 0, free] if width < RUN_MIN_W
+    [left, width, [(rest.map { |r| r[1] }.min || Graphics.height) - RUN_GAP - RUN_Y, one].min]
   end
 
   # A cheap number that changes when something under the strip appears, moves or goes away.
   def self.obstacle_sig(scene)
-    sp = scene.respond_to?(:sprites) ? scene.sprites : nil
-    return 0 unless sp
     sig = 1
-    BOX_KEYS.each do |k|
-      t = sprite_top(sp[k], false)
-      sig = (sig * 31 + t) & 0xFFFFFF if t
-    end
-    BATTLER_KEYS.each do |k|
-      t = sprite_top(sp[k], true)
-      sig = (sig * 31 + t) & 0xFFFFFF if t
-    end
+    rects(scene).each { |x, y, w, _h| sig = (sig * 31 + y * 7 + x + w) & 0xFFFFFF }
     sig
   end
 
-  def self.layout(d, tw, free)
-    run = compose_runner(d, tw, Graphics.width - RUN_MARGIN * 2, [free, RUN_LINE * 2 + RUN_BORDER * 2].min)
-    run && run.merge(x: RUN_MARGIN, y: RUN_Y)
+  def self.layout(d, tw, free, x = RUN_MARGIN, width = Graphics.width - RUN_MARGIN * 2)
+    return nil if width < RUN_MIN_W
+    compact = width < Graphics.width - RUN_MARGIN * 2
+    data = compact ? d.merge('foes' => []) : d
+    run = compose_runner(data, tw, width, [free, compact ? RUN_LINE + RUN_BORDER * 2 : RUN_LINE * 2 + RUN_BORDER * 2].min)
+    run && run.merge(x: x, y: RUN_Y)
   end
 
 
@@ -680,9 +721,9 @@ module PokePalOverlay
   end
 
   # Draws the runner for `free` pixels of height; hides the sprite when nothing fits. Returns the layout or nil.
-  def self.draw(d, free)
+  def self.draw(d, free, x = RUN_MARGIN, width = Graphics.width - RUN_MARGIN * 2)
     measurer
-    lay = layout(d, @tw, free)
+    lay = layout(d, @tw, free, x, width)
     @fits = !lay.nil?
     return nil unless lay
     old = @sprite.bitmap
@@ -709,7 +750,7 @@ module PokePalOverlay
     @sprite.visible = false
     @moves_sprite = Sprite.new(@viewport)
     @moves_sprite.x = 0
-    @moves_sprite.y = Graphics.height - 96
+    @moves_sprite.y = Graphics.height - 96 - MOVES_OY
     @moves_sprite.visible = false
   end
 
@@ -753,7 +794,7 @@ module PokePalOverlay
         @data = d
         sig = obstacle_sig(scene)
         if @drawn_version != @data_version || @drawn_sig != sig
-          draw(d, free_height(scene))
+          draw(d, *zone(scene).values_at(2, 0, 1))
           @drawn_version = @data_version
           @drawn_sig = sig
         end
@@ -838,34 +879,63 @@ module PokePalOverlay
     '1/2' => [200, 110, 40], '1/4' => [190, 70, 40], 'x0' => [70, 40, 40], '?' => [90, 90, 105]
   }.freeze unless const_defined?(:PILL_COLORS, false)
 
-  def self.draw_moves(index, moves, marks, battler)
-    key = [index, marks, details_for(moves[index], battler)]
+  MOVES_H = 104 unless const_defined?(:MOVES_H, false)
+  MOVES_OY = 8 unless const_defined?(:MOVES_OY, false)
+  CUE_W = 19 unless const_defined?(:CUE_W, false)
+  STACK_W = 22 unless const_defined?(:STACK_W, false)
+  STACK_H = 12 unless const_defined?(:STACK_H, false)
+
+  # `cues` (doubles) holds [3 letters, type] per mark in the same order: the marks are then stacked vertically at
+  # the button's top-right, top foe on top, each led by its foe's tag in the foe's type colour.
+  def self.draw_moves(index, moves, marks, battler, cues = nil)
+    key = [index, marks, cues, details_for(moves[index], battler)]
     return if key == @moves_drawn
     @moves_drawn = key
     old = @moves_sprite.bitmap
-    bmp = Bitmap.new(Graphics.width, 96)
+    bmp = Bitmap.new(Graphics.width, MOVES_H)
     bmp.font.size = 11
     marks.each_with_index do |m, i|
       next if m.nil? || m.empty?
-      x = (i % 2 == 0 ? 4 : 192) + 192 - 4 - m.length * PILL_W
-      y = (i / 2 == 0 ? 6 : 48) + 1
+      bx = (i % 2 == 0 ? 4 : 192)
+      by = (i / 2 == 0 ? 6 : 48) + MOVES_OY + 1
+      if cues && m.length > 1
+        m.each_with_index { |lab, j| draw_stacked(bmp, bx + 192 - 6, by + j * STACK_H, lab, cues[j]) }
+        next
+      end
+      x = bx + 192 - 4 - m.length * PILL_W
       m.each_with_index do |lab, j|
         c = PILL_COLORS[lab] || PILL_COLORS['x1']
         px = x + j * PILL_W
-        bmp.fill_rect(px, y, PILL_W - 2, PILL_H, Color.new(0, 0, 0, 200))
-        bmp.fill_rect(px + 1, y + 1, PILL_W - 4, PILL_H - 2, Color.new(c[0], c[1], c[2], 255))
+        bmp.fill_rect(px, by, PILL_W - 2, PILL_H, Color.new(0, 0, 0, 200))
+        bmp.fill_rect(px + 1, by + 1, PILL_W - 4, PILL_H - 2, Color.new(c[0], c[1], c[2], 255))
         bmp.font.color = Color.new(255, 255, 255)
-        bmp.draw_text(px, y - 1, PILL_W - 2, PILL_H, lab, 1)
+        bmp.draw_text(px, by - 1, PILL_W - 2, PILL_H, lab, 1)
       end
     end
-    text = key[2]
+    text = key[3]
     if text
       bmp.font.size = 13
+      bmp.font.color = Color.new(0, 0, 0, 220)
+      bmp.draw_text(327, 1, Graphics.width - 330, 17, text, 1)
       bmp.font.color = Color.new(255, 255, 255)
-      bmp.draw_text(326, 1, Graphics.width - 330, 17, text, 1)
+      bmp.draw_text(326, 0, Graphics.width - 330, 17, text, 1)
     end
     @moves_sprite.bitmap = bmp
     old.dispose if old && !old.disposed?
+  end
+
+  def self.draw_stacked(bmp, right, y, lab, cue)
+    c = PILL_COLORS[lab] || PILL_COLORS['x1']
+    x = right - CUE_W - STACK_W
+    t = cue ? type_color(cue[1]) : COLORS[:even]
+    bmp.fill_rect(x, y, CUE_W + STACK_W, STACK_H - 1, Color.new(0, 0, 0, 220))
+    bmp.fill_rect(x + 1, y + 1, CUE_W - 1, STACK_H - 3, Color.new(t[0], t[1], t[2], 255))
+    bmp.fill_rect(x + CUE_W + 1, y + 1, STACK_W - 2, STACK_H - 3, Color.new(c[0], c[1], c[2], 255))
+    bmp.font.size = 10
+    bmp.font.color = Color.new(255, 255, 255)
+    bmp.draw_text(x + 1, y - 1, CUE_W - 1, STACK_H, cue ? cue[0] : '', 1) if cue
+    bmp.draw_text(x + CUE_W, y - 1, STACK_W, STACK_H, lab, 1)
+    bmp.font.size = 11
   end
 
   def self.hide_moves
@@ -891,13 +961,15 @@ module PokePalOverlay
         battle = Game.battle_of(scene)
         moves = Game.menu_moves(menu)
         if bid != @m_bid || z != @m_z || @data_version != @m_version || polled
-          @marks = marks_for(moves, battler, Game.foes(battle), rules)
+          foes = Game.foes_on_screen(scene, battle)
+          @marks = marks_for(moves, battler, foes, rules)
+          @cues = foes.length > 1 ? foes.map { |f| Game.foe_cue(f) } : nil
         end
         @m_bid = bid
         @m_z = z
         @m_idx = idx
         @m_version = @data_version
-        draw_moves(idx, moves, @marks, battler)
+        draw_moves(idx, moves, @marks, battler, @cues)
         timing("moves redraw #{((Time.now - t0) * 1000).round(1)}ms") if t0
       end
       @moves_sprite.visible = true unless @moves_sprite.visible
