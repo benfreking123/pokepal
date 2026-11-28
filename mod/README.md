@@ -111,9 +111,15 @@ In the fight menu each damaging move of your active Pokémon gets a small pill a
 
 - A slim opaque strip across the very top of the battle screen (`RUN_MARGIN`/`RUN_Y`), framed like the game's windows, game small font. One 18 px line when it fits, two lines (32 px) only when the content needs them and there is room.
 - Content, in the order it is kept: `vs <foe>` + type icons, weaknesses (`x4`, `x2` icons), then the single best pick: `Switch to` / `Bring in` / `Stay in` + name, a defence pill (`res`/`imm`/`weak` + type icon, or `faster`/`slower` on ties) and its best real move with the multiplier (`Air Slash 2x`). Too long: the move name is shortened, extra weaknesses become `+n`, then the move, then the defence pill drop out. The multiplier is kept as long as the move is.
+- Doubles at the top edge: when the foe data boxes start at the edge there is no full-width band, so a compact pick-only runner is placed in the free band to the right of the boxes and the party-ball bar (`PokePalOverlay.zone`), at least `RUN_MIN_W` wide and clear of battler sprites; otherwise it is hidden.
 - Doubles: a `vs` head per foe (types only on one line; with two lines, each foe's weaknesses too), then the pick for both.
 - Free height is measured at run time: the top of the highest visible data box (`battlebox0..3`) or battler sprite (`pokemon0..3`, `y - oy`) minus a 2 px gap. Less than one line free means the runner is hidden; it never covers a data box or a battler.
 - "Choose a Pokémon" (`PokeBattle_Scene#pbSwitch`) is not the battle field and no battle frame hook runs while it is open. The runner stays only if it fits above the first party slot (`PokemonScreen_Scene` sprites `pokemon0..5`), else it is hidden until the screen closes. Bag, forget-move and move-choice screens, and the summary, hide it.
 - Picks use your own Pokémon's real moves and Speed (the bridge sends move ids and the Speed stat). Ranking: how well it takes the foe's STAB hits, how hard its best move hits, remaining HP, a little for outspeeding.
 - `mod/mockup/` renders the runner on a screenshot with the mod's own layout code: `npx tsx mod/mockup/scenarios.ts /tmp/s && python3 mod/mockup/render.py /tmp/s screenshot.png out.png` (`FREE=31` sets the free pixels, `SCENARIO=<file>.json` the overlay).
 - Type pills use the SWM `patch/Mods/SWM - TypeBattleIcons.png` sheet when present (cell index read from the game's `PBTypes` constants), else `Graphics/Icons/type<TYPE>.png` scaled to 32x12, else drawn pills. Bitmaps are built once and kept. Mockup: set `TYPE_SHEET` to the sheet when running `render.py`.
+
+### Doubles move badges
+- With two foes, each move's effectiveness badges are stacked vertically at the button's top-right, in the order the foe data boxes stand on screen (top box first; the battler index order is not the screen order), each led by a 3-letter tag in the foe's type colour. Singles keep one plain badge.
+- The details line ("Physical  BP 80  Acc 100") sits 8 px higher, with a shadow, so it clears the frame above the type/PP box.
+- Mockup: `python3 mod/mockup/render_doubles.py overlay.json screenshot.png out.png`.
