@@ -24,8 +24,8 @@ def widths():
     json.dump({'w': w, 'default': 6}, open(path, 'w'))
     return path
 
-def layout(overlay_path, boxes):
-    out = subprocess.check_output(['ruby', '-W0', os.path.join(HERE, 'layout.rb'), overlay_path, widths(), ';'.join(','.join(map(str, b)) for b in boxes)])
+def layout(overlay_path, free):
+    out = subprocess.check_output(['ruby', '-W0', os.path.join(HERE, 'layout.rb'), overlay_path, widths(), str(free)])
     return json.loads(out)
 
 def colors():
@@ -62,29 +62,43 @@ def render(lay, col):
             draw_text(img, d, x, y, w, h, text, align, col[color], col['shadow'])
     return img
 
+def clear_old_panel(base, sx, sy):
+    """Paint over the old right-hand panel (from the screenshot) with the sky next to it, so only the runner shows."""
+    x0, x1, y0, y1 = round(261 * sx), round(510 * sx), 0, round(99 * sy)
+    for y in range(y0, y1):
+        px = base.getpixel((round(511 * sx), y))
+        for x in range(x0, x1):
+            base.putpixel((x, y), px)
+
 def main():
     scen, shot, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    free = int(os.environ.get('FREE', '31'))
     col = colors()
     base = Image.open(shot).convert('RGB')
-    sx, sy = base.width / 512, base.height / 384
-    databox = [(298, 190, 214, 84)]
-    lay = layout(os.path.join(scen, 'porygonz-prompt.json'), databox)
-    panel = render(lay, col)
-    big = panel.resize((round(panel.width * sx), round(panel.height * sy)), Image.NEAREST)
-    # cover Ben's old panel (the new one is larger and at the same corner, so it is hidden underneath)
+    # screenshots can carry black margins around the game area: the scale comes from the game area itself
+    gw = max(x for x in range(base.width) if base.getpixel((x, 60)) != (0, 0, 0)) + 1
+    sx = sy = gw / 512
+    clear_old_panel(base, sx, sy)
+    lay = layout(os.path.join(scen, os.environ.get('SCENARIO', 'meowstic-prompt.json')), free)
+    if lay is None:
+        print('hidden: nothing fits'); return
+    run = render(lay, col)
+    big = run.resize((round(run.width * sx), round(run.height * sy)), Image.NEAREST)
     base.paste(big, (round(lay['x'] * sx), round(lay['y'] * sy)))
     base.save(out)
-    print('placed at', lay['x'], lay['y'], 'size', lay['w'], lay['h'], 'databox top', databox[0][1], 'gap', databox[0][1] - (lay['y'] + lay['h']))
+    print('runner at', lay['x'], lay['y'], 'size', lay['w'], lay['h'], 'free', free)
     if len(sys.argv) > 4:
-        names = ['bewear-prompt', 'bewear-field']
-        panels = [render(layout(os.path.join(scen, n + '.json'), databox), col) for n in names]
-        pw = sum(p.width for p in panels) + 12 * (len(panels) + 1)
-        ph = max(p.height for p in panels) + 24
-        canvas = Image.new('RGB', (pw, ph), (88, 168, 64))
-        x = 12
-        for p in panels:
-            canvas.paste(p, (x, 12))
-            x += p.width + 12
-        canvas.resize((canvas.width * 3, canvas.height * 3), Image.NEAREST).save(sys.argv[4])
+        rows = []
+        for name, f in (('meowstic-prompt', 31), ('bewear-prompt', 31), ('bewear-two-lines', 36), ('doubles', 31), ('doubles', 36)):
+            l = layout(os.path.join(scen, name + '.json'), f)
+            if l:
+                rows.append(render(l, col))
+        ph = sum(r.height for r in rows) + 8 * (len(rows) + 1)
+        canvas = Image.new('RGB', (512, ph), (88, 168, 64))
+        y = 8
+        for r in rows:
+            canvas.paste(r, (2, y))
+            y += r.height + 8
+        canvas.resize((canvas.width * 2, canvas.height * 2), Image.NEAREST).save(sys.argv[4])
 
 main()
