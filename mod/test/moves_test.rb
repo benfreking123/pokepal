@@ -123,4 +123,57 @@ check('and stays off', false, (tick(broken); moves_sprite.visible))
 PokePalOverlay.instance_variable_set(:@moves_off, false)
 class FightMenuButtons; def showMoveEffectivenessStatus; end; end
 check('steps aside when ShowMoveEffectiveness is installed', true, PokePalOverlay.moves_off?)
+
+# ---- Doubles: badges are ordered by the foe data boxes on screen and carry a foe cue ----
+FightMenuButtons.send(:remove_method, :showMoveEffectivenessStatus)
+FileUtils.rm_f(File.join(PP_DIR, 'overlay_error.log'))
+PokePalOverlay.dispose
+PokePalOverlay.instance_variable_set(:@moves_off, false)
+PokePalOverlay.instance_variable_set(:@ended_scene, nil)
+class Box2; attr_accessor :x, :y, :visible, :bitmap; def initialize(y) = (@x = 0; @y = y; @visible = true; @bitmap = nil); def disposed? = false; end
+slow = Foe.new(1, :WATER, :PSYCHIC); slow.define_singleton_method(:name) { 'Slowking' }
+gall = Foe.new(3, :PSYCHIC, :FIGHTING); gall.define_singleton_method(:name) { 'Gallade' }
+ironhead = Mv.new(:IRONHEAD, :STEEL, 80, 100, :physical)
+dsc, = fight_scene([slow, gall], [ironhead])
+dsc.sprites['battlebox1'] = Box2.new(9)
+dsc.sprites['battlebox3'] = Box2.new(60)
+write_overlay(overlay)
+tick(dsc)
+cues = PokePalOverlay.instance_variable_get(:@cues)
+check('the top data box comes first', ['Slo', 'Gal'], cues.map(&:first))
+check('cue carries the foe type for its colour', ['WATER', 'PSYCHIC'], cues.map(&:last))
+dsc.sprites['battlebox1'].y = 70
+tick(dsc)
+write_overlay(overlay)
+tick(dsc)
+check('swapped boxes swap the order', ['Gal', 'Slo'], PokePalOverlay.instance_variable_get(:@cues).map(&:first))
+check('marks follow the same order', 2, PokePalOverlay.instance_variable_get(:@marks)[0].length)
+
+class Bitmap; attr_reader :ops_log; end
+rects = []
+real_fill = Bitmap.instance_method(:fill_rect)
+Bitmap.send(:define_method, :fill_rect) { |*a| (rects << a) if @track; real_fill.bind_call(self, *a) }
+Bitmap.send(:define_method, :track!) { @track = true }
+tracked = nil
+PokePalOverlay.dispose
+PokePalOverlay.instance_variable_set(:@ended_scene, nil)
+orig_new = Bitmap.method(:new)
+Bitmap.define_singleton_method(:new) { |*a| orig_new.call(*a).tap { |b| b.track! if a == [512, PokePalOverlay::MOVES_H] } }
+write_overlay(overlay)
+tick(dsc)
+Bitmap.define_singleton_method(:new, orig_new)
+badges = rects.select { |r| r[2] == PokePalOverlay::CUE_W + PokePalOverlay::STACK_W }
+check('two stacked badges at the button', 2, badges.length)
+check('same x, the second directly below the first', [badges[0][0], PokePalOverlay::STACK_H], [badges[1][0], badges[1][1] - badges[0][1]])
+check('at the top-right of the button, clear of the name', true, badges[0][0] + badges[0][2] <= 4 + 192 - 4 && badges[0][0] >= 4 + 192 - 54)
+check('both rows stay inside the button height', true, badges[1][1] + badges[1][3] <= PokePalOverlay::MOVES_OY + 6 + 38)
+check('the marker sprite is raised so the details line clears the frame', 384 - 96 - PokePalOverlay::MOVES_OY, moves_sprite.y)
+
+single, = fight_scene([slow], [ironhead])
+PokePalOverlay.dispose
+PokePalOverlay.instance_variable_set(:@ended_scene, nil)
+write_overlay(overlay)
+tick(single)
+check('singles: no cues', nil, PokePalOverlay.instance_variable_get(:@cues))
+
 puts 'moves mod ok'

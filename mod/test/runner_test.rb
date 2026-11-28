@@ -102,12 +102,46 @@ write_overlay(bring.merge('schema' => 1, 'rules' => RULES))
 tick(sc)
 runner = Sprite::LIVE.find { |sp| sp.bitmap && sp.bitmap.width == W }
 check('runner shown at the top, above the foe box', [P::RUN_Y, true], [runner.y, runner.y + runner.bitmap.height <= 34 - P::RUN_GAP])
+rs = -> { P.instance_variable_get(:@sprite) }
 sc.sprites['battlebox1'].y = 12
 tick(sc)
-check('and hidden when the box leaves no room', false, runner.visible)
+check('a box at the top edge pushes the runner into the free band to its right', true,
+      rs.call.visible && rs.call.x >= 220 && rs.call.x + rs.call.bitmap.width <= 512 && rs.call.bitmap.height == one_h)
+cz = P.layout(bring, TW, one_h, 230, 280)
+check('compact: the pick only, no foe head', [false, true], [op_texts(cz[:ops]).include?('vs Bewear'), op_texts(cz[:ops]).include?('RazorBurn')])
+check('compact never exceeds its width', true, right_edge(cz[:ops]) <= 280)
+check('too narrow a band: nothing', nil, P.layout(bring, TW, 10, 400, 100))
+sc.sprites['battlebox1'].x = 300
+tick(sc)
+check('hidden when no band of enough width is left', false, rs.call.visible)
+sc.sprites['battlebox1'].x = 0
 sc.sprites['battlebox1'].y = 34
 tick(sc)
-check('shown again when there is room', true, Sprite::LIVE.find { |sp| sp.bitmap && sp.bitmap.width == W }.visible)
+check('shown across the top again when there is room', [true, W], [rs.call.visible, rs.call.bitmap.width])
+
+# Doubles as in Ben's screenshot: both foe boxes at the top edge, party-ball bar beside them, battlers lower.
+sc.sprites.clear
+sc.sprites['fightwindow'] = Win.new.tap { |w| w.visible = false }
+sc.sprites['battlebox1'] = Box.new(0, 9, 235, 54)
+sc.sprites['battlebox3'] = Box.new(0, 60, 225, 56)
+sc.sprites['partybarfoe'] = Box.new(240, 6, 48, 120)
+sc.sprites['pokemon1'] = Box.new(430, 170, 96, 96, 48, 96)
+sc.sprites['pokemon3'] = Box.new(330, 170, 96, 96, 48, 96)
+x, w, f = P.zone(sc)
+check('doubles: band starts right of boxes and the party bar', true, x >= 288 && x + w <= 510 && w >= P::RUN_MIN_W && f >= one_h)
+write_overlay(dbl.merge('schema' => 1, 'rules' => RULES))
+tick(sc)
+check('doubles: a compact runner is shown there', true, rs.call.visible && rs.call.x == x && rs.call.bitmap.width == w)
+check('and clears every data box, bar and battler', true,
+      P.rects(sc).none? { |rx, ry, rw, rh| rs.call.x < rx + rw && rs.call.x + w > rx && rs.call.y < ry + rh && rs.call.y + rs.call.bitmap.height > ry })
+sc.sprites['pokemon1'] = Box.new(430, 40, 96, 96, 48, 96)
+sc.sprites['pokemon3'].y = 40
+tick(sc)
+check('a tall battler in the band hides it', false, rs.call.visible)
+sc.sprites.clear
+sc.sprites['fightwindow'] = Win.new.tap { |w| w.visible = false }
+sc.sprites['battlebox1'] = Box.new(0, 34, 220, 60)
+tick(sc)
 check('without leaking bitmaps', 2, Bitmap::LIVE.count { |b| b.width == W || b.width == 8 })
 
 # ---- The "Choose a Pokémon" screen ----
