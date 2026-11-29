@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 /** Keys Reborn already uses (Controls.rb / Scene_Map): F1 controls, F3-F5 item hotkeys, F6-F9, F12 reset, and the movement/action letters. */
-export const RESERVED_KEYS = ["F1", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F12", "Q", "W", "A", "S", "D", "X", "Z", "C"] as const;
-export const FUNCTION_KEYS = ["F2", "F10", "F11"] as const;
+/** F1 settings, F2 FPS and F12 reset are taken by mkxp-z itself; F3-F9 by Reborn (Controls.rb / Utilities.rb / Scene_Map). */
+export const RESERVED_KEYS = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F12", "Q", "W", "A", "S", "D", "X", "Z", "C"] as const;
+/** F10 is also a profiler key when the game runs with $DEBUG. */
+export const FUNCTION_KEYS = ["F10", "F11"] as const;
 export const BUTTONS = ["C", "B", "A", "X", "Y", "Z", "L", "R", "UP", "DOWN", "LEFT", "RIGHT"] as const;
 
 const reserved = new Set<string>(RESERVED_KEYS);

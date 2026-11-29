@@ -2,7 +2,7 @@
 require_relative 'support'
 
 module Input
-  C = 13; B = 12; A = 11; UP = 8; F2 = 22; F10 = 30; F11 = 31
+  C = 13; B = 12; A = 11; UP = 8; 
   @down = []
   @fired = []
   class << self
@@ -113,7 +113,7 @@ end
 # ---- config ----
 write_macros([macro('1', [{ 'type' => 'flee' }], name: 'run'), macro('2', [{ 'type' => 'bogus' }], name: 'bad'),
               macro('@', [{ 'type' => 'flee' }], name: 'badkey'), macro('3', [{ 'type' => 'flee' }], name: 'off', enabled: false),
-              macro('F5', [{ 'type' => 'flee' }], name: 'f5'),
+              macro('F5', [{ 'type' => 'flee' }], name: 'f5'), macro('F2', [{ 'type' => 'flee' }], name: 'f2'),
               macro('4', [{ 'type' => 'switch_to', 'slot' => 99 }, { 'type' => 'use_move', 'move' => 9, 'next' => true }, { 'type' => 'press', 'button' => 'NOPE' },
                           { 'type' => 'wait', 'frames' => 5000 }], name: 'clamped')])
 reload!
@@ -124,6 +124,18 @@ write_macros([macro('1', [{ 'type' => 'flee' }])], enabled: false)
 reload!
 check('the global switch turns every macro off', [], (M.instance_variable_get(:@enabled) ? M.macros : []))
 check('idle: Input is untouched', true, singleton_clean?)
+
+# ---- F-keys go through triggerex?(:F10), and the ones mkxp-z owns are dropped ----
+write_macros([macro('F10', [{ 'type' => 'flee' }], name: 'f10'), macro('F11', [{ 'type' => 'press', 'button' => 'B' }], name: 'f11'), macro('F2', [{ 'type' => 'flee' }], name: 'f2'),
+              macro('F12', [{ 'type' => 'flee' }], name: 'f12')])
+M.instance_variable_set(:@mtime, nil)
+reload!
+check('F10 and F11 load, F2 and F12 (engine keys) do not', %w[f10 f11], M.macros.map { |m| m['name'] })
+sc = battle_scene([Mon.new('Pika')])
+sc.hook = press_at(2, :F10)
+M.instance_variable_set(:@frames, M::POLL)
+check('F10 is read with triggerex?(:F10)', 3, sc.pbCommandMenu(0))
+Input.update
 
 # ---- 1. flee ----
 write_macros([macro('1', [{ 'type' => 'flee' }], name: 'run')])

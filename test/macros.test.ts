@@ -28,8 +28,9 @@ it("accepts the defaults", () => {
 
 it("rejects reserved and unsupported keys", () => {
   for (const k of RESERVED_KEYS) expect(isValidKey(k), k).toBe(false);
-  for (const k of ["F2", "F10", "F11", "1", "0", "M"]) expect(isValidKey(k), k).toBe(true);
+  for (const k of ["F10", "F11", "1", "0", "M"]) expect(isValidKey(k), k).toBe(true);
   expect(isValidKey("Z0")).toBe(false);
+  expect(isValidKey("F2")).toBe(false);
   expect(isValidKey("@")).toBe(false);
   expect(isValidKey("")).toBe(false);
 });
@@ -50,10 +51,10 @@ it("serves defaults until something is saved, then the saved file", async () => 
   expect(first.config).toEqual(DEFAULT_MACROS);
 
   const next = valid();
-  next.macros[0].key = "F2";
+  next.macros[0].key = "F11";
   const put = await app.inject({ method: "PUT", url: "/api/macros", payload: next });
   expect(put.statusCode).toBe(200);
-  expect(JSON.parse(await readFile(file, "utf8")).macros[0].key).toBe("F2");
+  expect(JSON.parse(await readFile(file, "utf8")).macros[0].key).toBe("F11");
   expect((await app.inject("/api/macros")).json()).toMatchObject({ saved: true });
 });
 

@@ -1169,7 +1169,8 @@ module PokePalOverlay
     MAX_FRAMES = 900
     BUTTONS = %w[C B A X Y Z L R UP DOWN LEFT RIGHT].freeze
     TYPES = %w[flee switch_to use_move take_item press wait].freeze
-    FKEYS = %w[F2 F10 F11].freeze
+    # mkxp-z itself takes F1 (settings), F2 (FPS) and F12 (reset). F10 is also the debug profiler key under $DEBUG.
+    FKEYS = %w[F10 F11].freeze
 
     @macros = []
     @enabled = true
@@ -1242,9 +1243,9 @@ module PokePalOverlay
       # A lambda that is true on the frame the key goes down, or nil if this build of the game has no such key.
       def reader(key)
         if key =~ /\AF\d+\z/
-          return nil unless FKEYS.include?(key) && Input.const_defined?(key)
-          code = Input.const_get(key)
-          ->() { Input.trigger?(code) }
+          return nil unless FKEYS.include?(key) && Input.respond_to?(:triggerex?)
+          sym = key.to_sym
+          ->() { Input.triggerex?(sym) }
         else
           vk = key.ord
           if Input.respond_to?(:triggerex?)
