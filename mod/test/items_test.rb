@@ -103,13 +103,17 @@ $game_self_switches[[5, 4, 'A']] = true
 scene.updateSpritesets
 check('a switch on the old map leaves this map alone', 1, marks.size)
 
-# Keys: F7 toggles the marks, F6 hides everything.
+# Keys: F9 toggles the marks, F6 hides everything, F7 (Reborn's mute key) is left alone.
 Input.press!(Input::F7)
 scene.updateSpritesets
-check('F7 hides the marks', [], visible_marks)
-Input.press!(Input::F7)
+check('F7 does nothing to the marks', [[0, 0]], visible_marks)
+Input.instance_variable_set(:@pressed, nil)
+Input.press!(Input::F9)
 scene.updateSpritesets
-check('F7 shows them again', [[0, 0]], visible_marks)
+check('F9 hides the marks', [], visible_marks)
+Input.press!(Input::F9)
+scene.updateSpritesets
+check('F9 shows them again', [[0, 0]], visible_marks)
 Input.press!(Input::F6)
 scene.updateSpritesets
 check('F6 hides them too', [], visible_marks)

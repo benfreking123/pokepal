@@ -1,7 +1,7 @@
 # PokePal overlay: draws a small battle panel from the overlay.json that PokePal writes. Delete this file to uninstall.
 # The panel only draws; PokePal computes the content. To switch it off without uninstalling, set ENABLED below to
 # false, or create an empty file named "disabled" in the PokePal folder next to the save (the bridge honours it too).
-# On the overworld it marks each uncollected hidden item with a small X on the ground (F7 toggles them).
+# On the overworld it marks each uncollected hidden item with a small X on the ground (F9 toggles them).
 # F6 shows and hides the panel (and the X marks) in game. In the fight menu it also marks each of your moves with its effectiveness
 # against the foes' visible types, and shows the selected move's category, power and accuracy.
 module PokePalOverlay
@@ -1025,7 +1025,8 @@ module PokePalOverlay
   # Kernel.pbItemBall); an erased event is skipped too. The list is built once per map and rebuilt only when a self switch is set or an
   # event is erased; each frame only moves the sprites when the map scrolls.
   ITEM_MARKS = true unless const_defined?(:ITEM_MARKS, false)
-  ITEM_KEY = :F7 unless const_defined?(:ITEM_KEY, false)
+  # F9: F7 is Reborn's mute key (Scripts\Controls.rb:46); F9 is only bound under $DEBUG (Scene_Map.rb:209).
+  ITEM_KEY = :F9 unless const_defined?(:ITEM_KEY, false)
   HIDDEN_ITEM_NAME = 'HiddenItem' unless const_defined?(:HIDDEN_ITEM_NAME, false)
   COLLECTED_SWITCHES = %w[A B C D].freeze unless const_defined?(:COLLECTED_SWITCHES, false)
   MARK_Z = 1 unless const_defined?(:MARK_Z, false)

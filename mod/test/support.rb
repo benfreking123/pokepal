@@ -14,6 +14,7 @@ module Graphics; def self.width = 512; def self.height = 384; end
 module Input
   F6 = 1
   F7 = 2
+  F9 = 3
   @pressed = nil
   def self.press!(k = F6) = (@pressed = k)
   def self.trigger?(k) = (@pressed == k ? (@pressed = nil; true) : false)
