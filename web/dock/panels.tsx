@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { BattleTab } from "../tabs/BattleTab";
 import { HistoryTab } from "../tabs/HistoryTab";
 import { GuidesTab } from "../tabs/GuidesTab";
+import { MacrosTab } from "../tabs/MacrosTab";
 import { PrepTab } from "../tabs/PrepTab";
 import { SaveSwapTab } from "../tabs/SaveSwapTab";
 import { SettingsTab } from "../tabs/SettingsTab";
@@ -15,6 +16,7 @@ function Body({ id }: { id: PanelId }): ReactNode {
   const { bundle, stream, reload, focus } = useDashboard();
   if (id === "save-swap") return <SaveSwapTab />;
   if (id === "guides") return <GuidesTab />;
+  if (id === "macros") return <MacrosTab />;
   if (!bundle) return <p className="muted">Loading data…</p>;
   switch (id) {
     case "battle": return <BattleTab bundle={bundle} stream={stream} focus={focus} />;

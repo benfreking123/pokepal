@@ -205,3 +205,23 @@ code, .mono, .type-chart { font-family: var(--font-mono); }
 .foe-counter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .foe-card-hidden { opacity: .7; border-style: dashed; }
 @media (max-width: 480px) { .foe-cards { grid-template-columns: 1fr; } }
+
+.macros { display: flex; flex-direction: column; gap: 10px; }
+.macro-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.macro-body { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px; }
+.macro-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.macro-list button { width: 100%; display: flex; gap: 8px; align-items: center; text-align: left; }
+.macro-list button.active { border-color: var(--text); }
+.macro-list kbd, .macro-keycap { min-width: 2.4em; padding: 2px 8px; border: 1px solid var(--border); border-bottom-width: 3px; border-radius: 6px; background: var(--surface); font-family: "JetBrains Mono", monospace; text-align: center; }
+.macro-keycap.listening { border-color: #f7d02c; }
+.macro-keycap.clash, .macro-list kbd.clash { border-color: #ef4444; }
+.macro-edit { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.macro-row, .macro-steps li, .macro-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.macro-steps { list-style: decimal inside; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.macro-step-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.macro-warn { color: #f87171; margin: 0; }
+.macro-note { color: var(--muted); margin-left: 6px; }
+.macro-check { display: inline-flex; gap: 4px; align-items: center; }
+@media (max-width: 640px) { .macro-body { grid-template-columns: 1fr; } }
+.macro-list button:not(.active) { background: var(--surface); }
+.macro-list button.active { outline: 2px solid var(--text); }

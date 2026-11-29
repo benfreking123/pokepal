@@ -160,6 +160,11 @@ module PokePalOverlay
       File.dirname(RTP.getSaveFileName('Game.rxdata'))
     end
 
+    # Kernel.pbMapInterpreterRunning?: an event (dialogue, cutscene) is running.
+    def self.map_busy?
+      respond_to?(:pbMapInterpreterRunning?, true) ? !!pbMapInterpreterRunning? : false
+    end
+
     def self.toggle_pressed?
       Input.const_defined?(:F6) && Input.trigger?(Input::F6)
     end
@@ -775,6 +780,7 @@ module PokePalOverlay
       end
       @online_scene = nil
     end
+    Macros.poll(:battle, scene)
     if Game.toggle_pressed?
       @shown = !@shown
       @frames = POLL_FRAMES
@@ -1096,6 +1102,7 @@ module PokePalOverlay
 
   # Runs after every Scene_Map#updateSpritesets (once a frame on the overworld).
   def self.map_frame(scene)
+    Macros.poll(:map, scene)
     return if items_off?
     if Game.toggle_pressed?
       @shown = !@shown
@@ -1149,10 +1156,412 @@ module PokePalOverlay
     @items_dirty = true
   end
 
+  MACROS = true unless const_defined?(:MACROS, false)
+
+  # ---- Hotkey macros: press a key, the game runs a sequence of steps (config: macros.json in the PokePal folder,
+  # edited in the web app's Macros panel; re-read when its modification time changes). Semantic steps (flee,
+  # switch_to, use_move, take_item) only run where they make sense and otherwise toast and stop; generic steps
+  # (press, wait) feed the game's own Input. On the first error the macros alone switch off and log. ----
+  module Macros
+    POLL = 6
+    TOAST_FRAMES = 100
+    STEP_TIMEOUT = 90
+    MAX_FRAMES = 900
+    BUTTONS = %w[C B A X Y Z L R UP DOWN LEFT RIGHT].freeze
+    TYPES = %w[flee switch_to use_move take_item press wait].freeze
+    # mkxp-z itself takes F1 (settings), F2 (FPS) and F12 (reset). F10 is also the debug profiler key under $DEBUG.
+    FKEYS = %w[F10 F11].freeze
+
+    @macros = []
+    @enabled = true
+    @mtime = nil
+    @frames = POLL
+    @failed = false
+    @run = nil
+    @inject = nil
+    @virtual = false
+    @prompt = nil
+    @armed = nil
+    @switch_to = nil
+    @toast = nil
+    @toast_left = 0
+    @toast_sprite = nil
+    @edge = {}
+
+    class << self
+      attr_reader :macros, :run, :armed, :failed
+
+      def toast_message = @toast_left > 0 ? @toast : nil
+
+      def off? = @failed || !MACROS
+
+      def path = File.join(PokePalOverlay.dir, 'macros.json')
+
+      def sanitize(raw)
+        return [] unless raw.is_a?(Hash) && raw['macros'].is_a?(Array)
+        raw['macros'].filter_map do |m|
+          next unless m.is_a?(Hash) && m['enabled'] != false && m['key'].is_a?(String) && m['steps'].is_a?(Array)
+          steps = m['steps'].filter_map { |s| clean_step(s) }
+          next if steps.empty? || !valid_key?(m['key'])
+          { 'name' => m['name'].to_s[0, 40], 'key' => m['key'], 'steps' => steps }
+        end
+      end
+
+      def valid_key?(k) = k =~ /\A([0-9A-Z]|F\d{1,2})\z/ ? true : false
+
+      def clean_step(s)
+        return nil unless s.is_a?(Hash) && TYPES.include?(s['type'])
+        out = { 'type' => s['type'] }
+        case s['type']
+        when 'switch_to', 'take_item' then out['slot'] = s['slot'].to_i.clamp(1, 6)
+        when 'use_move'
+          out['move'] = s['move'].to_i.clamp(1, 4)
+          out['next'] = s['next'] == true
+        when 'press'
+          return nil unless BUTTONS.include?(s['button'])
+          out['button'] = s['button']
+        when 'wait' then out['frames'] = s['frames'].to_i.clamp(1, 600)
+        end
+        out
+      end
+
+      # Checks the file's modification time every POLL frames; parses it only when that changed.
+      def reload
+        mt = File.mtime(path)
+        @missing = false
+        return if mt == @mtime
+        @mtime = mt
+        raw = PokePalOverlay::Json.parse(File.binread(path))
+        @enabled = !(raw.is_a?(Hash) && raw['enabled'] == false)
+        @macros = sanitize(raw).map { |m| m.merge('read' => reader(m['key'])) }.select { |m| m['read'] }
+      rescue SystemCallError, PokePalOverlay::Json::Error
+        @macros = []
+        @mtime = nil
+        @missing = true
+      end
+
+      # A lambda that is true on the frame the key goes down, or nil if this build of the game has no such key.
+      def reader(key)
+        if key =~ /\AF\d+\z/
+          return nil unless FKEYS.include?(key) && Input.respond_to?(:triggerex?)
+          sym = key.to_sym
+          ->() { Input.triggerex?(sym) }
+        else
+          vk = key.ord
+          if Input.respond_to?(:triggerex?)
+            ->() { Input.triggerex?(vk) }
+          elsif Input.respond_to?(:pressex?)
+            ->() { down = Input.pressex?(vk); fresh = down && !@edge[vk]; @edge[vk] = down; fresh }
+          end
+        end
+      end
+
+      # ---- contexts ----
+      def in_prompt?(scene) = @prompt && @prompt[0].equal?(scene)
+
+      def overworld_idle?
+        return false unless defined?(::Scene_Map) && $scene.is_a?(::Scene_Map)
+        return false if $game_temp.respond_to?(:message_window_showing) && $game_temp.message_window_showing
+        !PokePalOverlay::Game.map_busy?
+      end
+
+      # ---- firing ----
+      # Called every frame from the battle scene's frame hook (:battle) and the map's (:map).
+      def poll(kind, scene)
+        return if off?
+        toast_tick
+        return if @run
+        @frames += 1
+        if @frames >= (@missing ? POLL * 5 : POLL)
+          @frames = 0
+          reload
+        end
+        return unless @enabled
+        @macros.each do |m|
+          next unless m['read'].call
+          start(m, kind, scene)
+          break
+        end
+      rescue StandardError => e
+        fail!(e)
+      end
+
+      def start(m, kind, scene)
+        step = m['steps'].find { |s| %w[flee switch_to use_move take_item].include?(s['type']) }
+        if step && !context_ok?(step, kind, scene)
+          toast("#{m['name'].to_s.empty? ? m['key'] : m['name']}: not available here")
+          return
+        end
+        @run = { name: m['name'], steps: m['steps'], i: 0, wait: nil, st: nil, scene: scene, kind: kind, frames: 0 }
+        virtual_on
+      end
+
+      def context_ok?(step, kind, scene)
+        case step['type']
+        when 'take_item' then kind == :map && overworld_idle?
+        when 'use_move' then kind == :battle && (step['next'] || in_prompt?(scene) || PokePalOverlay::Game.fight_menu_open?(scene))
+        else kind == :battle && in_prompt?(scene)
+        end
+      end
+
+      # ---- the virtual Input, installed only while a macro runs ----
+      def virtual_on
+        return if @virtual
+        sc = Input.singleton_class
+        %i[trigger? press? repeat?].each do |m|
+          sc.send(:alias_method, :"pokepal_#{m}", m)
+          sc.send(:define_method, m) { |b, *r| PokePalOverlay::Macros.injected?(b) || send(:"pokepal_#{m}", b, *r) }
+        end
+        sc.send(:alias_method, :pokepal_update, :update)
+        sc.send(:define_method, :update) { |*a| send(:pokepal_update, *a); PokePalOverlay::Macros.tick }
+        @virtual = true
+      end
+
+      def virtual_off
+        return unless @virtual
+        sc = Input.singleton_class
+        %i[trigger? press? repeat? update].each do |m|
+          sc.send(:alias_method, m, :"pokepal_#{m}")
+          sc.send(:remove_method, :"pokepal_#{m}")
+        end
+        @virtual = false
+        @inject = nil
+      end
+
+      def injected?(b) = !@inject.nil? && @inject == b
+
+      def press(name)
+        @inject = Input.const_get(name)
+      end
+
+      def stop(msg = nil)
+        @run = nil
+        @switch_to = nil
+        virtual_off
+        toast(msg) if msg
+      end
+
+      # Runs once per Input.update while a macro is active.
+      def tick
+        @inject = nil
+        r = @run
+        return virtual_off unless r
+        return stop if r[:finish]
+        r[:frames] += 1
+        return stop('macro stopped (too long)') if r[:frames] > MAX_FRAMES
+        step = r[:steps][r[:i]]
+        return stop unless step
+        res = exec(step, r)
+        r[:i] += 1 if res == :next
+        if res == :next
+          r[:st] = nil
+          r[:wait] = nil
+          r[:finish] = true if r[:i] >= r[:steps].length
+        end
+      rescue StandardError => e
+        fail!(e)
+      end
+
+      def exec(step, r)
+        scene = r[:scene]
+        r[:st] = (r[:st] || 0)
+        r[:st] += 1
+        case step['type']
+        when 'press'
+          press(step['button'])
+          :next
+        when 'wait'
+          r[:wait] ||= step['frames']
+          r[:wait] -= 1
+          r[:wait] <= 0 ? :next : :stay
+        when 'flee'
+          return abort_run('Run: only at the battle command menu') unless in_prompt?(scene)
+          menu(scene).index = 3
+          press('C')
+          :next
+        when 'switch_to' then exec_switch(step, r, scene)
+        when 'use_move' then exec_move(step, r, scene)
+        when 'take_item' then exec_take(step)
+        else :next
+        end
+      end
+
+      def abort_run(msg)
+        stop(msg)
+        :abort
+      end
+
+      def menu(scene) = scene.sprites['commandwindow']
+
+      def exec_switch(step, r, scene)
+        if r[:st] == 1
+          return abort_run('Switch: only at the battle command menu') unless in_prompt?(scene)
+          battle = PokePalOverlay::Game.battle_of(scene)
+          index = @prompt[1]
+          pos = battle.partyorder[step['slot'] - 1 + (battle.pbOwnedByAIPartner?(index) ? 6 : 0)]
+          pk = pos && battle.pbParty(index)[pos]
+          return abort_run("Switch: no Pokémon in slot #{step['slot']}") unless pk
+          return abort_run("#{pk.name} can't battle") if pk.isEgg? || pk.hp.to_i <= 0
+          return abort_run("#{pk.name} is already out") if battle.battlers.compact.any? { |b| b.pokemon.equal?(pk) }
+          @switch_to = [pos, pk]
+          menu(scene).index = 2
+          press('C')
+          return :stay
+        end
+        return :next if @switch_to.nil?
+        r[:st] > STEP_TIMEOUT ? abort_run('Switch: the party screen did not open') : :stay
+      end
+
+      def exec_move(step, r, scene)
+        if step['next']
+          @armed = { pk: @last_switch_pk, move: step['move'] }
+          @last_switch_pk = nil
+          return :next
+        end
+        fight_open = PokePalOverlay::Game.fight_menu_open?(scene)
+        if r[:st] == 1 && !fight_open
+          return abort_run('Move: only at the battle command menu') unless in_prompt?(scene)
+          menu(scene).index = 0
+          press('C')
+          return :stay
+        end
+        if fight_open && r[:st] > 2
+          fw = scene.sprites['fightwindow']
+          fw.setIndex(step['move'] - 1) if fw.respond_to?(:setIndex)
+          press('C')
+          return :next
+        end
+        r[:st] > STEP_TIMEOUT ? abort_run('Move: the fight menu did not open') : :stay
+      end
+
+      def exec_take(step)
+        return abort_run('Take item: only on the map') unless overworld_idle?
+        pk = $Trainer && $Trainer.party[step['slot'] - 1]
+        return abort_run("Take item: no Pokémon in slot #{step['slot']}") unless pk
+        item = pk.item
+        return abort_run("#{pk.name} holds nothing") if item.nil? || item == 0
+        return abort_run('The bag is full') unless $PokemonBag.pbCanStore?(item)
+        $PokemonBag.pbStoreItem(item)
+        pk.setItem(nil)
+        toast("Took #{getItemName(item)} from #{pk.name}")
+        :next
+      end
+
+      # ---- battle hooks ----
+      def prompt_enter(scene, index)
+        @prompt = [scene, index]
+      end
+
+      def prompt_leave
+        @prompt = nil
+      end
+
+      # PokeBattle_Scene#pbCommandMenu: a move armed by the switch macro is picked at its Pokémon's next prompt.
+      def prompt_start(scene, index)
+        return if off? || @armed.nil? || @run
+        battle = PokePalOverlay::Game.battle_of(scene)
+        b = battle && battle.battlers[index]
+        return unless b && (@armed[:pk].nil? || b.pokemon.equal?(@armed[:pk]))
+        move = @armed[:move]
+        @armed = nil
+        @run = { name: 'armed move', steps: [{ 'type' => 'use_move', 'move' => move, 'next' => false }], i: 0, wait: nil, st: nil,
+                 scene: scene, kind: :battle, frames: 0 }
+        virtual_on
+      end
+
+      # PokeBattle_Scene#pbSwitch: the macro's chosen party index replaces the party screen.
+      def switch_choice(scene, index)
+        return nil if off? || @switch_to.nil?
+        pos, pk = @switch_to
+        @switch_to = nil
+        @last_switch_pk = pk
+        battle = PokePalOverlay::Game.battle_of(scene)
+        battle.pbCanSwitch?(index, pos, true) ? pos : -1
+      end
+
+      def battle_over
+        @armed = nil
+        @last_switch_pk = nil
+        @prompt = nil
+        stop
+      end
+
+      # ---- toast ----
+      def toast(text)
+        @toast = text
+        @toast_left = TOAST_FRAMES
+        @toast_dirty = true
+      end
+
+      def toast_tick
+        return if @toast_left <= 0 && @toast_sprite.nil?
+        if @toast_left <= 0
+          dispose_toast
+          return
+        end
+        draw_toast if @toast_dirty
+        @toast_left -= 1
+      end
+
+      def draw_toast
+        @toast_dirty = false
+        dispose_toast
+        tw = PokePalOverlay.measurer
+        w = [tw.call(@toast) + 16, Graphics.width - 8].min
+        @toast_vp = Viewport.new(0, 0, Graphics.width, Graphics.height)
+        @toast_vp.z = 100_001
+        @toast_sprite = Sprite.new(@toast_vp)
+        bmp = Bitmap.new(w, 20)
+        PokePalOverlay.set_font(bmp)
+        PokePalOverlay.draw_op(bmp, [:rect, 0, 0, w, 20, PokePalOverlay::COLORS[:frame_out]])
+        PokePalOverlay.draw_op(bmp, [:rect, 1, 1, w - 2, 18, PokePalOverlay::COLORS[:body]])
+        PokePalOverlay.draw_op(bmp, [:text, 0, 2, w, 16, PokePalOverlay.fit(tw, @toast, w - 12), 1, :white])
+        @toast_sprite.bitmap = bmp
+        @toast_sprite.x = (Graphics.width - w) / 2
+        @toast_sprite.y = Graphics.height - 120
+      end
+
+      def dispose_toast
+        if @toast_sprite && !@toast_sprite.disposed?
+          @toast_sprite.bitmap.dispose if @toast_sprite.bitmap && !@toast_sprite.bitmap.disposed?
+          @toast_sprite.dispose
+        end
+        @toast_vp.dispose if @toast_vp && !@toast_vp.disposed?
+        @toast_sprite = @toast_vp = nil
+      end
+
+      def fail!(e)
+        @failed = true
+        PokePalOverlay.log_error(e)
+        begin
+          @run = nil
+          virtual_off
+          dispose_toast
+        rescue StandardError
+          nil
+        end
+      end
+
+      def reset!
+        @macros = []
+        @mtime = nil
+        @frames = POLL
+        @missing = false
+        @failed = false
+        @run = nil
+        @armed = nil
+        @switch_to = nil
+        @last_switch_pk = nil
+        virtual_off
+        dispose_toast
+      end
+    end
+  end
+
   # Wraps klass#name by redefining it around the method that is current at load time, the way the bridge does,
   # so it chains with alias-based mods loaded before or after this file and never wraps itself twice. Not
   # Module#prepend: Battle_Clauses.rb aliases methods, and an alias taken over a prepended module recurses.
-  def self.wrap(klass, name, before: nil, after: nil)
+  def self.wrap(klass, name, before: nil, after: nil, override: nil)
     return false unless klass.method_defined?(name) || klass.private_method_defined?(name)
     key = "#{klass}##{name}"
     current = klass.instance_method(name)
@@ -1162,7 +1571,11 @@ module PokePalOverlay
                  else :public
                  end
     klass.send(:define_method, name) do |*args, **kwargs, &block|
-      PokePalOverlay.safely { before.call(self) } if before
+      if override
+        forced = PokePalOverlay.safely { override.call(self, *args) }
+        return forced unless forced.nil?
+      end
+      PokePalOverlay.safely { before.arity == 1 ? before.call(self) : before.call(self, *args) } if before
       begin
         current.bind_call(self, *args, **kwargs, &block)
       ensure
@@ -1182,9 +1595,12 @@ module PokePalOverlay
     return unless defined?(::PokeBattle_Scene)
     wrap(::PokeBattle_Scene, :pbFrameUpdate, after: ->(s) { frame(s) })
     wrap(::PokeBattle_Scene, :pbGraphicsUpdate, after: ->(s) { frame(s) })
-    wrap(::PokeBattle_Scene, :pbEndBattle, before: ->(s) { @ended_scene = s; dispose })
+    wrap(::PokeBattle_Scene, :pbEndBattle, before: ->(s) { @ended_scene = s; Macros.battle_over; dispose })
+    wrap(::PokeBattle_Scene, :pbCommandMenuEx, before: ->(s, i, *_) { Macros.prompt_enter(s, i) }, after: ->(_s) { Macros.prompt_leave })
+    wrap(::PokeBattle_Scene, :pbCommandMenu, before: ->(s, i) { Macros.prompt_start(s, i) })
     wrap(::PokeBattle_Scene, :pbShowBattleStats, before: ->(_s) { block }, after: ->(_s) { unblock })
-    wrap(::PokeBattle_Scene, :pbSwitch, before: ->(_s) { sub_enter }, after: ->(_s) { sub_leave })
+    wrap(::PokeBattle_Scene, :pbSwitch, before: ->(_s) { sub_enter }, after: ->(_s) { sub_leave },
+         override: ->(s, i, *_) { Macros.switch_choice(s, i) })
     %i[pbItemMenu pbForgetMove pbChooseMove].each do |m|
       wrap(::PokeBattle_Scene, m, before: ->(_s) { block }, after: ->(_s) { unblock })
     end

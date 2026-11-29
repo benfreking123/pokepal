@@ -90,7 +90,7 @@ frames = 4000
 frames.times { bsc.pbFrameUpdate(nil); bsc.pbGraphicsUpdate }
 ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000
 allocs = GC.stat(:total_allocated_objects) - alloc0
-check('mtime is checked about every 6th update, not every one', true, Counting::COUNTS[:mtime] <= (frames * 2) / PokePalOverlay::POLL_FRAMES + 1)
+check('mtime is checked about every 6th update, not every one', true, Counting::COUNTS[:mtime] <= (frames * 2) / PokePalOverlay::POLL_FRAMES * 1.25 + 2)
 check('no file is read while it is unchanged', 0, Counting::COUNTS[:read])
 check('no bitmap is built while nothing changes', 0, Counting::COUNTS[:bitmap])
 check('only the cheap disabled-file check touches the disk', true, Counting::COUNTS[:exist] <= Counting::COUNTS[:mtime] + 1)
