@@ -8,6 +8,7 @@ import { openBattleHistory } from "./battle/history";
 import { createBattleFeed, registerBattleRoutes } from "./routes/battle";
 import { createOverlayWriter, overlayFile } from "./overlay/write";
 import { registerConfigRoutes } from "./routes/config";
+import { registerMacrosRoutes, seedMacros } from "./routes/macros";
 import { registerCrossplayRoutes } from "./routes/crossplay";
 import { registerDataRoutes } from "./routes/data";
 import { createSaveNotifier, latestFieldNotes, registerSaveRoutes } from "./routes/save";
@@ -52,6 +53,8 @@ registerSaveRoutes(app, config, data, saveNotifier);
 registerWhatsNextRoutes(app, config, data, spoilers);
 registerCrossplayRoutes(app, config, data);
 registerConfigRoutes(app, config);
+registerMacrosRoutes(app, config);
+await seedMacros(config).catch((e) => app.log.warn(e, "could not write default macros"));
 
 const host = config.lanAccess ? "0.0.0.0" : "127.0.0.1";
 await app.listen({ port: config.port, host });

@@ -12,6 +12,7 @@ export const PANELS = [
   { id: "whats-next", title: "What's next" },
   { id: "save-swap", title: "Save Swap" },
   { id: "guides", title: "Guides" },
+  { id: "macros", title: "Macros" },
   { id: "settings", title: "Settings" },
 ] as const;
 export type PanelId = (typeof PANELS)[number]["id"];
