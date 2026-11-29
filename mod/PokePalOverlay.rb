@@ -1,7 +1,8 @@
 # PokePal overlay: draws a small battle panel from the overlay.json that PokePal writes. Delete this file to uninstall.
 # The panel only draws; PokePal computes the content. To switch it off without uninstalling, set ENABLED below to
 # false, or create an empty file named "disabled" in the PokePal folder next to the save (the bridge honours it too).
-# F6 shows and hides the panel in game. In the fight menu it also marks each of your moves with its effectiveness
+# On the overworld it marks each uncollected hidden item with a small X on the ground (F7 toggles them).
+# F6 shows and hides the panel (and the X marks) in game. In the fight menu it also marks each of your moves with its effectiveness
 # against the foes' visible types, and shows the selected move's category, power and accuracy.
 module PokePalOverlay
   ENABLED = true unless const_defined?(:ENABLED, false)
@@ -1018,6 +1019,134 @@ module PokePalOverlay
     @sprite.visible = false if @sprite && !@sprite.disposed?
   end
 
+  # ---- Hidden items: a small X on the ground under every uncollected hidden item on the current map ----
+  # Detection is the Itemfinder's (Essentials pbClosestHiddenItem, which Reborn's Itemfinder calls): map events named
+  # "HiddenItem" whose self switch A is off. Picking one up sets self switch A (pbItemBall/pbReceiveItem event
+  # scripts) or erases the event. The list is built once per map and rebuilt only when a self switch is set or an
+  # event is erased; each frame only moves the sprites when the map scrolls.
+  ITEM_MARKS = true unless const_defined?(:ITEM_MARKS, false)
+  ITEM_KEY = :F7 unless const_defined?(:ITEM_KEY, false)
+  HIDDEN_ITEM_NAME = /\Ahidden ?item\z/i unless const_defined?(:HIDDEN_ITEM_NAME, false)
+  MARK_Z = 1 unless const_defined?(:MARK_Z, false)
+  @items_on = true
+  @items_dirty = true
+  @items_map = nil
+  @items_vp = nil
+  @item_sprites = []
+  @item_bmp = nil
+  @items_view = nil
+
+  def self.hidden_items(map, self_switches)
+    return [] unless map && map.respond_to?(:events)
+    map.events.values.select do |ev|
+      ev.respond_to?(:name) && ev.name.to_s =~ HIDDEN_ITEM_NAME &&
+        !ev.instance_variable_get(:@erased) && !self_switches[[map.map_id, ev.id, 'A']]
+    end.sort_by(&:id)
+  end
+
+  # Spriteset_Map keeps its map viewport as @viewport1 (or the class variable @@viewport1 in later Essentials).
+  def self.map_viewport(scene)
+    ss = scene.respond_to?(:spriteset) ? scene.spriteset : nil
+    return nil unless ss
+    vp = ss.instance_variable_get(:@viewport1)
+    vp ||= ss.class.class_variable_get(:@@viewport1) if ss.class.class_variable_defined?(:@@viewport1)
+    vp && !vp.disposed? ? vp : nil
+  end
+
+  def self.item_bitmap
+    return @item_bmp if @item_bmp && !@item_bmp.disposed?
+    @item_bmp = Bitmap.new(32, 32)
+    edge = Color.new(24, 16, 16, 230)
+    red = Color.new(232, 48, 40, 255)
+    (8..23).each do |i|
+      [i, 31 - i].each do |x|
+        @item_bmp.fill_rect(x - 2, i - 1, 5, 3, edge)
+      end
+    end
+    (8..23).each do |i|
+      [i, 31 - i].each { |x| @item_bmp.fill_rect(x - 1, i, 3, 1, red) }
+    end
+    @item_bmp
+  end
+
+  def self.dispose_items
+    @item_sprites.each do |s, _ev|
+      begin
+        s.dispose unless s.disposed?
+      rescue StandardError
+        nil
+      end
+    end
+    @item_sprites = []
+    @item_bmp.dispose if @item_bmp && !@item_bmp.disposed?
+    @item_bmp = nil
+    @items_vp = nil
+    @items_view = :stale
+  end
+
+  def self.items_off?
+    !ITEM_MARKS || @items_failed
+  end
+
+  def self.item_key_pressed?
+    Input.const_defined?(ITEM_KEY) && Input.trigger?(Input.const_get(ITEM_KEY))
+  end
+
+  # Runs after every Scene_Map#updateSpritesets (once a frame on the overworld).
+  def self.map_frame(scene)
+    return if items_off?
+    if Game.toggle_pressed?
+      @shown = !@shown
+      @items_view = :stale
+    end
+    if item_key_pressed?
+      @items_on = !@items_on
+      @items_view = :stale
+    end
+    map = $game_map
+    vp = map_viewport(scene)
+    if vp.nil? || map.nil?
+      dispose_items unless @item_sprites.empty?
+      return
+    end
+    if @items_dirty || !@items_map.equal?(map) || !@items_vp.equal?(vp)
+      dispose_items
+      @items_dirty = false
+      @items_map = map
+      @items_vp = vp
+      unless switched_off?
+        @item_sprites = hidden_items(map, $game_self_switches).map do |ev|
+          s = Sprite.new(vp)
+          s.bitmap = item_bitmap
+          s.z = MARK_Z
+          [s, ev]
+        end
+      end
+    end
+    show = @shown && @items_on
+    view = show ? [map.display_x, map.display_y] : nil
+    return if view == @items_view
+    @items_view = view
+    @item_sprites.each do |s, ev|
+      s.visible = show
+      next unless show
+      s.x = ev.screen_x - 16
+      s.y = ev.screen_y - 32
+    end
+  rescue StandardError => e
+    @items_failed = true
+    log_error(e)
+    begin
+      dispose_items
+    rescue StandardError
+      nil
+    end
+  end
+
+  def self.items_changed
+    @items_dirty = true
+  end
+
   # Wraps klass#name by redefining it around the method that is current at load time, the way the bridge does,
   # so it chains with alias-based mods loaded before or after this file and never wraps itself twice. Not
   # Module#prepend: Battle_Clauses.rb aliases methods, and an alias taken over a prepended module recurses.
@@ -1047,6 +1176,7 @@ module PokePalOverlay
   # :1890 pbFrameUpdate(cw, update_cw = true), :2473 pbEndBattle(result), :2923 calls pbShowBattleStats
   # (defined outside the copied scripts, so it is wrapped only when present).
   def self.install_hooks
+    install_map_hooks
     return unless defined?(::PokeBattle_Scene)
     wrap(::PokeBattle_Scene, :pbFrameUpdate, after: ->(s) { frame(s) })
     wrap(::PokeBattle_Scene, :pbGraphicsUpdate, after: ->(s) { frame(s) })
@@ -1059,6 +1189,14 @@ module PokePalOverlay
     return unless defined?(::PokemonScreen_Scene)
     wrap(::PokemonScreen_Scene, :pbStartScene, after: ->(s) { sub_measure(s) })
     wrap(::PokemonScreen_Scene, :pbSummary, before: ->(_s) { block }, after: ->(_s) { unblock })
+  end
+
+  # Scene_Map.rb:43 updateSpritesets runs once a frame on the overworld (and after transfers, which rebuild the
+  # spritesets). Game_SelfSwitches#[]= and Game_Event#erase are RPG Maker XP's own and mark the list stale.
+  def self.install_map_hooks
+    wrap(::Scene_Map, :updateSpritesets, after: ->(s) { map_frame(s) }) if defined?(::Scene_Map)
+    wrap(::Game_SelfSwitches, :[]=, after: ->(_s) { items_changed }) if defined?(::Game_SelfSwitches)
+    wrap(::Game_Event, :erase, after: ->(_s) { items_changed }) if defined?(::Game_Event)
   end
 end
 
