@@ -37,13 +37,15 @@ def visible_marks = marks.select { |s, _| s.visible }.map { |s, _| [s.x, s.y] }
 
 $game_self_switches = Game_SelfSwitches.new
 $game_map = map_with(5, Game_Event.new(1, 'HiddenItem', 3, 4), Game_Event.new(2, 'Trainer', 6, 6),
-                     Game_Event.new(3, 'HiddenItem', 10, 2), Game_Event.new(4, 'hidden item', 1, 1), Game_Event.new(5, 'ItemBall', 2, 2))
+                     Game_Event.new(3, 'HiddenItem', 10, 2), Game_Event.new(4, 'HiddenItem', 1, 1), Game_Event.new(5, 'itemball', 2, 2),
+                     Game_Event.new(6, 'NOT A  HIDDEN ITEM FOOL', 5, 5), Game_Event.new(7, 'Hidden Item', 6, 5), Game_Event.new(8, 'hiddenitem', 7, 5),
+                     Game_Event.new(9, 'HiddenFlower', 8, 5))
 scene = Scene_Map.new
 vp = scene.spriteset.instance_variable_get(:@viewport1)
 
 scene.updateSpritesets
 check('the scene still updates', 1, scene.frames)
-check('one X per uncollected hidden item, nothing for other events', [[96, 128], [320, 64], [32, 32]].sort, visible_marks.sort)
+check('one X per uncollected HiddenItem; decoys, variants and item balls get none', [[96, 128], [320, 64], [32, 32]].sort, visible_marks.sort)
 check('drawn in the map viewport so it scrolls with the map', true, marks.all? { |s, _| s.viewport.equal?(vp) })
 check('under the player and events (z just above the ground tiles)', [1], marks.map { |s, _| s.z }.uniq)
 check('one shared bitmap', 1, marks.map { |s, _| s[0] rescue s.bitmap }.map(&:object_id).uniq.size)
@@ -74,9 +76,22 @@ check('collected item (self switch A) loses its X', 2, marks.size)
 $game_map.events[3].erase
 scene.updateSpritesets
 check('erased event loses its X', [[32 - 64, 32]], visible_marks)
-$game_self_switches[[5, 4, 'B']] = true
+$game_self_switches[[5, 4, 'E']] = true
 scene.updateSpritesets
-check('another self switch does not count as collected', 1, marks.size)
+check('a self switch outside A-D does not count as collected', 1, marks.size)
+$game_self_switches[[5, 4, 'C']] = true
+scene.updateSpritesets
+check('self switch C counts as collected (any of A-D)', 0, marks.size)
+$game_self_switches[[5, 4, 'C']] = false
+scene.updateSpritesets
+check('clearing it brings the X back', 1, marks.size)
+%w[B D].each do |k|
+  $game_self_switches[[5, 4, k]] = true
+  scene.updateSpritesets
+  check("self switch #{k} counts as collected", 0, marks.size)
+  $game_self_switches[[5, 4, k]] = false
+  scene.updateSpritesets
+end
 
 # Map transfer: a new map and a new spriteset (Scene_Map#transfer_player rebuilds them).
 $game_map = map_with(6, Game_Event.new(1, 'HiddenItem', 0, 0))

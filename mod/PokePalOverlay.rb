@@ -1020,13 +1020,14 @@ module PokePalOverlay
   end
 
   # ---- Hidden items: a small X on the ground under every uncollected hidden item on the current map ----
-  # Detection is the Itemfinder's (Essentials pbClosestHiddenItem, which Reborn's Itemfinder calls): map events named
-  # "HiddenItem" whose self switch A is off. Picking one up sets self switch A (pbItemBall/pbReceiveItem event
-  # scripts) or erases the event. The list is built once per map and rebuilt only when a self switch is set or an
+  # Detection is the Itemfinder's (Reborn Scripts\Items.rb:445 pbClosestHiddenItem): map events named exactly
+  # "HiddenItem" with none of self switches A-D set. Picking one up sets self switch A (the event's own script after
+  # Kernel.pbItemBall); an erased event is skipped too. The list is built once per map and rebuilt only when a self switch is set or an
   # event is erased; each frame only moves the sprites when the map scrolls.
   ITEM_MARKS = true unless const_defined?(:ITEM_MARKS, false)
   ITEM_KEY = :F7 unless const_defined?(:ITEM_KEY, false)
-  HIDDEN_ITEM_NAME = /\Ahidden ?item\z/i unless const_defined?(:HIDDEN_ITEM_NAME, false)
+  HIDDEN_ITEM_NAME = 'HiddenItem' unless const_defined?(:HIDDEN_ITEM_NAME, false)
+  COLLECTED_SWITCHES = %w[A B C D].freeze unless const_defined?(:COLLECTED_SWITCHES, false)
   MARK_Z = 1 unless const_defined?(:MARK_Z, false)
   @items_on = true
   @items_dirty = true
@@ -1039,8 +1040,8 @@ module PokePalOverlay
   def self.hidden_items(map, self_switches)
     return [] unless map && map.respond_to?(:events)
     map.events.values.select do |ev|
-      ev.respond_to?(:name) && ev.name.to_s =~ HIDDEN_ITEM_NAME &&
-        !ev.instance_variable_get(:@erased) && !self_switches[[map.map_id, ev.id, 'A']]
+      ev.respond_to?(:name) && ev.name == HIDDEN_ITEM_NAME && !ev.instance_variable_get(:@erased) &&
+        COLLECTED_SWITCHES.none? { |k| self_switches[[map.map_id, ev.id, k]] }
     end.sort_by(&:id)
   end
 
