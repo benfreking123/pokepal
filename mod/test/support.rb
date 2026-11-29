@@ -13,9 +13,11 @@ module RTP; def self.getSaveFileName(n) = File.join(DIR, n); end
 module Graphics; def self.width = 512; def self.height = 384; end
 module Input
   F6 = 1
-  @pressed = false
-  def self.press! = (@pressed = true)
-  def self.trigger?(k) = (k == F6 && @pressed ? (@pressed = false; true) : false)
+  F7 = 2
+  F9 = 3
+  @pressed = nil
+  def self.press!(k = F6) = (@pressed = k)
+  def self.trigger?(k) = (@pressed == k ? (@pressed = nil; true) : false)
 end
 class Rect; attr_reader :x, :y, :width, :height; def initialize(x, y, w, h) = (@x = x; @y = y; @width = w; @height = h); end
 class Color; def initialize(*a); end; end
@@ -40,8 +42,9 @@ end
 class Viewport; attr_accessor :z; def initialize(*a) = (@d = false); def dispose = (@d = true); def disposed? = @d; end
 class Sprite
   LIVE = []
-  attr_accessor :x, :y, :visible, :bitmap
-  def initialize(vp) = (@d = false; LIVE << self)
+  attr_accessor :x, :y, :z, :visible, :bitmap
+  attr_reader :viewport
+  def initialize(vp = nil) = (@viewport = vp; @d = false; @visible = true; LIVE << self)
   def dispose = (@d = true; LIVE.delete(self))
   def disposed? = @d
 end

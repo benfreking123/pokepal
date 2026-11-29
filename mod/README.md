@@ -123,3 +123,11 @@ In the fight menu each damaging move of your active Pokémon gets a small pill a
 - With two foes, each move's effectiveness badges are stacked vertically at the button's top-right, in the order the foe data boxes stand on screen (top box first; the battler index order is not the screen order), each led by a 3-letter tag in the foe's type colour. Singles keep one plain badge.
 - The details line ("Physical  BP 80  Acc 100") sits 8 px higher, with a shadow, so it clears the frame above the type/PP box.
 - Mockup: `python3 mod/mockup/render_doubles.py overlay.json screenshot.png out.png`.
+
+## Hidden-item marks (overworld)
+- A small red X on the ground under every uncollected hidden item on the current map. **F9** toggles the marks (`ITEM_MARKS = false` turns them off for good; F7 is taken by Reborn's mute key); **F6** hides them along with everything else.
+- Detection mirrors Reborn's Itemfinder (`Scripts\Items.rb:445` `pbClosestHiddenItem`): map events named exactly `HiddenItem` with none of self switches A-D set, and not erased. Picking one up sets self switch A, so its X goes away. (Checked on Ben's data: about 1,850 such events over 895 maps; the `NOT A  HIDDEN ITEM FOOL` decoys don't match. Blindstep's item-ball graphics mode is ignored.)
+- Drawn in the map's own viewport (`Spriteset_Map` `@viewport1`) at z 1: it scrolls with the map, above the ground tiles and under the player, events and overhead tiles.
+- Cost: the event list is built once per map, and again only after a self switch is set (`Game_SelfSwitches#[]=`) or an event is erased (`Game_Event#erase`), or after a map transfer. Each frame the mod checks the keys and compares the map's scroll position; the sprites move only when it changed.
+- Hook: `Scene_Map#updateSpritesets` (`Scene_Map.rb:43`). On the first error the marks switch themselves off for the session and write `overlay_error.log`; the battle overlay keeps working.
+- Mockup: `python3 mod/mockup/render_items.py out.png` (the X is the mod's bitmap; the map is a stand-in drawing).
